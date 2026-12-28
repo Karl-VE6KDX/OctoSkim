@@ -34,7 +34,17 @@
 <b>Octo<span>Skim</span></b></a><nav><a href="index.html">Home</a><a href="download.html">Download</a><a href="guide.html">User Guide</a><a href="releases.html" class=on>Release Notes</a><a href="support.html">Support</a><a href="about.html">About</a></nav></div></header>
 <main class="wrap">
 <h1>Release notes</h1><p class="lead">What changed in each version. Downloads are on
-<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.38.1 (2026-12-25): RBN Aggregator sign-in fix</h2>
+<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.38.2 (2026-12-28): plan switches keep the radio connection</h2>
+<ul><li>
+<b>Plan switches and Save no longer hang up on the radio.</b> When the schedule switched to a plan with a different number of slices or IQ streams (sunset, sunrise), or after Save, OctoSkim closed its connections to the radio and dialled straight back in. On VE6KDX&#x27;s 6700 that left the radio&#x27;s control side stuck at sunset: it took new connections but never answered them, and SmartSDR and AetherSDR couldn&#x27;t connect either until the radio was power-cycled. OctoSkim now keeps both connections open, closes its slices, panadapters and streams on them, and sets up the new plan on the same connections.
+</li><li>
+When OctoSkim does have to connect again (a changed radio address or mode), it waits 10 s first so the radio can finish closing the last session.
+</li><li>
+<b>&quot;The radio has stopped answering&quot;</b>: if the radio takes connections but sends nothing back for 5 minutes, the message bar says so and asks for a power cycle, instead of the plain &quot;Cannot reach the radio&quot;. In that state OctoSkim tries every minute (it backed off to every 5 minutes), so it is back on the air within a minute of the power cycle.
+</li><li>
+Help and README: OctoSkim has also been run on the air on a FLEX-6400 and a FLEX-8600M.
+</li></ul>
+<h2>0.38.1 (2026-12-25): RBN Aggregator sign-in fix</h2>
 <ul><li>
 <b>RBN Aggregator works with OctoSkim&#x27;s telnet port</b>: Aggregator asks <code>SKIMMER/SETT</code> as soon as it connects, before it signs in, and forwards nothing from a skimmer that doesn&#x27;t answer it. OctoSkim took that question for a callsign, so Aggregator sat at &quot;Waiting for connection to the primary Skimmer&quot;. OctoSkim now answers SETT at any time, also lists the RTTY segments it skims in the answer, and skips telnet option bytes cleanly. Aggregator also reads the sign-in greeting line by line and accepts only a Skimmer Server-style one, so the telnet port now greets, prompts and writes spot lines in Skimmer Server&#x27;s layout (OctoSkim and its version are named in the operator field). A client that asks SETT gets CW and RTTY spots only; FT8/FT4 go to Aggregator over the WSJT-X UDP output.
 </li><li>
@@ -1089,7 +1099,7 @@ WSPRnet upload; one log line per decode; fix for decodes with an unresolved (has
 Headless SmartSDR API client: DAX audio from every slice of one station, wsprd decoder, spots on the panadapter.
 </li></ul></div>
 </main>
-<footer><div class="wrap">OctoSkim 0.38.1 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
+<footer><div class="wrap">OctoSkim 0.38.2 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
 <a href="https://github.com/Karl-VE6KDX/OctoSkim/blob/main/LICENSE">GNU GPL v3</a> · <a href="https://github.com/Karl-VE6KDX/OctoSkim">Source on GitHub</a><br>
 OctoSkim is not affiliated with or endorsed by FlexRadio. FlexRadio, SmartSDR and FLEX-6000/8000 are trademarks of their owners.</div></footer>
 </body></html>
