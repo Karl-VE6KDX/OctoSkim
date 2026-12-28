@@ -2080,7 +2080,7 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
     struct kiwi_plan sp[KIWI_MAX];
     char dropped[96];
     int ns = kiwi_split(p, np, rate, sp, KIWI_MAX, dropped, sizeof(dropped));
-    if (dropped[0]) fprintf(stderr, "[web-888] no channels left for: %s (the receiver has %d)\n", dropped, KIWI_MAX);
+    if (dropped[0]) fprintf(stderr, "[web-888] no channels left for: %s (OctoSkim opens at most %d)\n", dropped, KIWI_MAX);
     // Frequency check: FT8 on a band the Flex decodes FT8 on too, only to compare the two (the Web-888 is GPS-locked).
     if (with_flex && !cfg->kiwi_nocal && config_module_on(cfg, "ft8")) {
         // The highest band the Flex has FT8 on: FT8 frequencies come in 1 Hz steps, so 1 Hz is 550 ppb on 160 m
