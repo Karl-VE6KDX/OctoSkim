@@ -134,7 +134,7 @@ def client(c, addr, num):
         c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); c.close(); return
     acc = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
     c.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
-    send = lambda s: c.sendall(frame(1, ("MSG " + s).encode()))
+    send = lambda s: c.sendall(frame(2, ("MSG " + s).encode()))  # a Web-888 sends its MSG lines as binary frames
     with lock:
         if busy[0] >= args.channels:
             send("too_busy=%d" % args.channels); time.sleep(0.5); c.close(); return

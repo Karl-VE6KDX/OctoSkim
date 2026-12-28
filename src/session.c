@@ -2047,6 +2047,12 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
                 const struct channel *c = &g.ch[i];
                 if (c->aprs || c->kiwi) continue;
                 const char *b = c->slice_idx >= 0 ? iq_band_of((double) atomic_load(&c->dial_hz) / 1e6) : c->iq_band;
+                // 630 and 2200 m aren't IQ bands: there the WSPR dial says it (VE6KDX 28-Dec: both ran twice)
+                const bool same_w = llabs(atomic_load(&c->dial_hz) - llround(k->wmhz * 1e6)) < 500;
+                if (same_w && !c->ftx_mode && !c->no_wspr && k->w) {
+                    k->w = false, strcat(skipped, " WSPR");
+                    continue;
+                }
                 if (!b || strcmp(b, k->band)) continue;
                 if (c->ftx_mode == 8 && k->f8) k->f8 = false, strcat(skipped, " FT8");
                 else if (c->ftx_mode == 4 && k->f4) k->f4 = false, strcat(skipped, " FT4");
@@ -2075,11 +2081,15 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
     if (dropped[0]) fprintf(stderr, "[web-888] no channels left for: %s (the receiver has %d)\n", dropped, KIWI_MAX);
     // Frequency check: FT8 on a band the Flex decodes FT8 on too, only to compare the two (the Web-888 is GPS-locked).
     if (with_flex && !cfg->kiwi_nocal && config_module_on(cfg, "ft8")) {
+        // The highest band the Flex has FT8 on: FT8 frequencies come in 1 Hz steps, so 1 Hz is 550 ppb on 160 m
+        // but 70 ppb on 20 m (VE6KDX 28-Dec: the 160 m check read +611 ppb with a 271 ppb spread).
         const char *cb = NULL;
-        for (int i = 0; i < n && !cb; ++i)
-            if (!g.ch[i].kiwi && g.ch[i].ftx_mode == 8 && g.ch[i].slice_idx >= 0) cb = iq_band_of((double) atomic_load(&g.ch[i].dial_hz) / 1e6);
-        for (int q = 0; q < niq && !cb; ++q)
-            if (iqp[q].f8) cb = iqp[q].band;
+        double cbmhz = 0;
+        for (int i = 0; i < n; ++i)
+            if (!g.ch[i].kiwi && g.ch[i].ftx_mode == 8 && g.ch[i].slice_idx >= 0 && atomic_load(&g.ch[i].dial_hz) / 1e6 > cbmhz)
+                cbmhz = atomic_load(&g.ch[i].dial_hz) / 1e6, cb = iq_band_of(cbmhz);
+        for (int q = 0; q < niq; ++q)
+            if (iqp[q].f8 && iqp[q].f8mhz > cbmhz) cbmhz = iqp[q].f8mhz, cb = iqp[q].band;
         int merged = -1;
         for (int j = 0; cb && j < ns && merged < 0; ++j) { // ride along on a channel of that band with no FT8/FT4 of its own
             if (strcmp(sp[j].band, cb) || sp[j].f8 || sp[j].f4) continue;

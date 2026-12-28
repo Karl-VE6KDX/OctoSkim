@@ -469,7 +469,9 @@ static bool run_once(struct kiwi_ch *c) {
         return false;
     }
     c->fd = fd;
-    sock_set_rcvtimeo(fd, 10000);
+    // Until the receiver sends its channel rate, give it 30 s: a Web-888 setting up several channels at once can
+    // take over 10 s to answer each (VE6KDX 28-Dec, 10 channels opened together). Then 10 s without IQ is a drop.
+    sock_set_rcvtimeo(fd, 30000);
     ws_text(fd, "SET auth t=kiwi p=%s", k_pass_enc);
     unsigned char *buf = malloc(65536);
     float *iq = malloc(sizeof(float) * 2 * 16384);
@@ -481,14 +483,15 @@ static bool run_once(struct kiwi_ch *c) {
     while (atomic_load(&running) && buf && iq) {
         const int64_t now = (int64_t) time(NULL);
         if (now - last_ka >= 5) ws_text(fd, "SET keepalive"), last_ka = now;
-        if (now - last_data > 20) {
+        if (now - last_data > (tuned ? 20 : 35)) {
             set_note(c, "no data from the receiver for 20 s");
             break;
         }
         size_t len = 0;
         const int op = ws_read(fd, buf, 65535, &len);
         if (op < 0) { // closed, or 10 s without a byte (the IQ comes many times a second)
-            if (atomic_load(&running)) set_note(c, "the receiver closed the connection or stopped sending");
+            if (atomic_load(&running))
+                set_note(c, "%s", tuned ? "the receiver closed the connection or stopped sending" : "the receiver didn't answer within 30 s");
             break;
         }
         if (op == 8) {
@@ -553,6 +556,7 @@ static bool run_once(struct kiwi_ch *c) {
                 start_decoders(c, rate);
 #endif
                 tuned = true;
+                sock_set_rcvtimeo(fd, 10000);
                 fprintf(stderr, "[web-888 %sm] channel tuned to %.3f kHz, %d Hz IQ%s%s%s\n", c->p.band, c->centre * 1000.0,
                         rate, left[0] ? " (doesn't fit: " : "", left, left[0] ? ")" : "");
             }
@@ -653,7 +657,7 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
         c->fd = -1;
         atomic_init(&c->level_cdb, INT32_MIN);
         c->started = pthread_create(&c->thr, NULL, ch_main, c) == 0;
-        if (i < n - 1) sleep_ms(200); // the receiver takes connections one at a time
+        if (i < n - 1) sleep_ms(1500); // the receiver sets channels up one at a time, slowly on a Web-888
     }
     atomic_store(&nchs, n);
     fprintf(stderr, "[web-888] %d channel(s) on %s port %d\n", n, k_host, k_port);
@@ -758,17 +762,17 @@ int kiwi_probe(const char *host, const char *password, char *note, size_t nlen) 
         if (note) snprintf(note, nlen, "%s", tmp);
         return 0;
     }
-    sock_set_rcvtimeo(fd, 4000);
+    sock_set_rcvtimeo(fd, 15000);
     if (!atomic_load(&nchs)) set_pass(password);
     ws_text(fd, "SET auth t=kiwi p=%s", k_pass_enc);
     unsigned char *buf = malloc(65536);
     int rate = 0;
     const double t0 = now_s();
-    while (buf && !rate && now_s() - t0 < 5) { // the receiver sends its MSG lines straight after the upgrade
+    while (buf && !rate && now_s() - t0 < 15) { // the receiver sends its MSG lines after the sign-in
         size_t len = 0;
         const int op = ws_read(fd, buf, 65535, &len);
         if (op < 0 || op == 8) break;
-        if (op != 1 || len < 4) continue;
+        if ((op != 1 && op != 2) || len < 4 || memcmp(buf, "MSG", 3)) continue; // a Web-888 sends its MSG lines as binary frames
         buf[len] = '\0';
         const char *v = strstr((const char *) buf, "audio_rate=");
         if (v) rate = atoi(v + 11);
