@@ -77,6 +77,7 @@ static struct ftx_rec {
     double dt;
     char text[40], call[16], grid[8];
     bool cq;
+    bool kiwi; // heard on the Web-888 (0.39.0): its own cards next to the Flex's on the same band
 } ftx_log[FTX_KEEP];
 static int ftx_head, ftx_n;
 // FST4 (630/2200 m) comes once a minute or slower: its own list, so FT8 traffic can't push it out (0.28.0; with 4 FT8
@@ -103,6 +104,7 @@ static struct { char key[24]; int64_t t; } ftx_spotted[512]; // call+band+mode l
 #define FTH_CALLS 1024
 static struct ftx_hist {
     char band[6], mode[8];
+    bool kiwi;
     int64_t bucket[FTH_BUCKETS]; // bucket number (time / 120) each count belongs to
     int count[FTH_BUCKETS];
     struct { char call[14]; int64_t t; } calls[FTH_CALLS];
@@ -110,13 +112,14 @@ static struct ftx_hist {
 static int ftx_nhist;
 #define FTH_MAX 24
 
-static void ftx_hist_add(const char *band, const char *mode, int64_t t, const char *call) {
+static void ftx_hist_add(const char *band, const char *mode, bool kiwi, int64_t t, const char *call) {
     if (!ftx_hist) ftx_hist = calloc(FTH_MAX, sizeof(*ftx_hist));
     if (!ftx_hist) return;
     int k = 0;
-    while (k < ftx_nhist && (strcmp(ftx_hist[k].band, band) || strcmp(ftx_hist[k].mode, mode))) ++k;
+    while (k < ftx_nhist && (strcmp(ftx_hist[k].band, band) || strcmp(ftx_hist[k].mode, mode) || ftx_hist[k].kiwi != kiwi)) ++k;
     if (k == ftx_nhist) {
         if (ftx_nhist >= FTH_MAX) return;
+        ftx_hist[k].kiwi = kiwi;
         snprintf(ftx_hist[k].band, sizeof(ftx_hist[k].band), "%s", band);
         snprintf(ftx_hist[k].mode, sizeof(ftx_hist[k].mode), "%s", mode);
         ftx_nhist++;
@@ -228,7 +231,8 @@ void on_ftx_decode(const struct ftx_decode *d, void *user) {
     snprintf(r->call, sizeof(r->call), "%s", d->call);
     snprintf(r->grid, sizeof(r->grid), "%s", d->grid);
     r->cq = d->cq;
-    ftx_hist_add(d->band, d->mode, d->slot, call_plausible(d->call) ? d->call : "");
+    r->kiwi = user == KIWI_USER;
+    ftx_hist_add(d->band, d->mode, r->kiwi, d->slot, call_plausible(d->call) ? d->call : "");
     // A panadapter spot per station, at most every 10 minutes per band and mode (FT8 alone gives 40 a slot).
     if (d->call[0] && call_plausible(d->call)) {
         char key[24];
@@ -312,6 +316,7 @@ void ftx_json(struct jbuf *j, int max) {
         jbuf_kv_str(j, "source", "slice");
         jbuf_item_end(j);
     }
+    kiwi_ftx_bands(j); // the Web-888's FT8/FT4 channels (0.39.0)
     jbuf_raw(j, "]");
     jbuf_key(j, "decodes");
     jbuf_raw(j, "[");
@@ -350,6 +355,7 @@ void ftx_json(struct jbuf *j, int max) {
         jbuf_kv_str(j, "call", r->call);
         jbuf_kv_str(j, "grid", r->grid);
         jbuf_kv_bool(j, "cq", r->cq);
+        if (r->kiwi) jbuf_kv_str(j, "rx", "Web-888");
         jbuf_item_end(j);
     }
     jbuf_raw(j, "]");
@@ -376,6 +382,7 @@ void ftx_json(struct jbuf *j, int max) {
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", h->band);
         jbuf_kv_str(j, "mode", h->mode);
+        if (h->kiwi) jbuf_kv_str(j, "rx", "Web-888");
         jbuf_kv_int(j, "decodes_hour", total);
         jbuf_kv_int(j, "calls_hour", calls);
         jbuf_key(j, "counts");

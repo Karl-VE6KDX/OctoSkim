@@ -2215,7 +2215,9 @@ static bool run_kiwi_only(void) {
     session_ok = true;
     uint64_t prev_pk[MAX_CHANNELS] = {0}, prev_lost[MAX_CHANNELS] = {0};
     double last_check = now_s();
-    for (int tick = 0; !session_should_end(); ++tick) {
+    // Not session_should_end(): it also ends on a closed Flex connection, and with no Flex the last one is closed
+    // (VE6KDX 28-Dec: switching to "on its own" with Save stopped every channel at once)
+    for (int tick = 0; !atomic_load(&g.quit) && atomic_load(&g.want_run) && !atomic_load(&g.restart); ++tick) {
         sleep_ms(250);
         if (atomic_exchange(&g.live_change, false) || atomic_exchange(&g.swap_req, false)) atomic_store(&g.restart, true);
         if (tick % 240 == 239) kiwi_minute(prev_pk, prev_lost, &last_check);
@@ -2301,7 +2303,21 @@ bool run_session(void) {
     }
     state_clear_slices();
 
-    if (cfg->kiwi_only) return run_kiwi_only();
+    if (cfg->kiwi_only) {
+        // No Flex: let go of a connection kept from the last session (switching to "on its own" with Save)
+        if (kept) {
+            if (g.ping_started) {
+                atomic_store(&g.pinging, false);
+                pthread_join(g.ping_thr, NULL);
+                g.ping_started = false;
+            }
+            if (g.iq_api_open) flex_api_close(&g.iq_api), g.iq_api_open = false;
+            if (g.iq_udp_fd >= 0) sock_close(g.iq_udp_fd);
+            flex_api_close(&g.api);
+            if (g.udp_fd >= 0) sock_close(g.udp_fd);
+        }
+        return run_kiwi_only();
+    }
     if (!cfg->host[0]) {
         state_set_run(RS_ERROR, "No radio IP set. Enter it in Settings.");
         return false;

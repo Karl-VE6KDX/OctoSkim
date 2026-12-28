@@ -11,6 +11,7 @@
 /// solution age (1), a spare byte, GPS seconds (4) and nanoseconds (4), then 16-bit I/Q pairs, big-endian unless
 /// flag 0x80 (little-endian).
 #include "kiwi.h"
+#include "wf.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -416,11 +417,13 @@ static void kiwi_ftx_cb(const struct ftx_decode *d, void *user) {
 static void start_decoders(struct kiwi_ch *c, int rate) {
     if (c->p.cw && !atomic_load(&c->cw)) {
         struct cw_band *b = cw_band_start(c->p.band, c->centre, rate, kiwi_cw_spot, NULL);
+        cw_band_label(b, "Web-888");
         if (b) atomic_store(&c->cw, b);
         else fprintf(stderr, "[web-888 %sm] the channel covers no CW segment\n", c->p.band);
     }
     if (c->p.rtty && !atomic_load(&c->rtty)) {
         struct rtty_band *b = rtty_band_start(c->p.band, c->centre, rate, kiwi_rtty_spot, NULL);
+        rtty_band_label(b, "Web-888");
         if (b) atomic_store(&c->rtty, b);
         else fprintf(stderr, "[web-888 %sm] the channel doesn't reach the RTTY segment\n", c->p.band);
     }
@@ -448,6 +451,7 @@ static void stop_decoders(struct kiwi_ch *c) {
 /// WSPR tap counts itself).
 static void feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr) {
     if (wspr && c->wch) wspr_tap(c->wch, iq, frames);
+    wf_feed_kiwi((int) (c - chs), iq, frames); // Console waterfall (only the channel being viewed)
 #ifdef HAVE_CW
     struct cw_band *b = atomic_load(&c->cw);
     if (b) cw_band_push(b, iq, frames);
@@ -678,6 +682,57 @@ void kiwi_stop(void) {
 }
 
 int kiwi_count(void) { return atomic_load(&nchs); }
+
+void kiwi_wf_json(struct jbuf *j) {
+    jbuf_key(j, "kw");
+    jbuf_raw(j, "[");
+    const int n = atomic_load(&nchs);
+    for (int i = 0; i < n; ++i) {
+        const struct kiwi_ch *c = &chs[i];
+        char modes[48];
+        snprintf(modes, sizeof(modes), "%s%s%s%s%s", c->p.cw ? "CW " : "", c->p.rtty ? "RTTY " : "", c->p.w ? "WSPR " : "",
+                 c->p.f8 ? "FT8 " : "", c->p.f4 ? "FT4 " : "");
+        if (modes[0]) modes[strlen(modes) - 1] = 0;
+        jbuf_item_begin(j);
+        jbuf_kv_str(j, "band", c->p.band);
+        jbuf_kv_num(j, "centre_mhz", c->centre, 6);
+        jbuf_kv_int(j, "rate_set", atomic_load(&c->rate));
+        jbuf_kv_str(j, "modes", modes);
+        jbuf_kv_bool(j, "check", c->p.check);
+        const char l[2] = {c->wch ? c->wch->letter : 0, 0};
+        jbuf_kv_str(j, "letter", l);
+        jbuf_item_end(j);
+    }
+    jbuf_raw(j, "]");
+}
+
+bool kiwi_wf_view(int idx, int *rate, double *centre) {
+    if (idx < 0 || idx >= atomic_load(&nchs)) return false;
+    *rate = atomic_load(&chs[idx].rate), *centre = chs[idx].centre;
+    return *rate > 0 && *centre > 0;
+}
+
+void kiwi_ftx_bands(struct jbuf *j) {
+    const int n = atomic_load(&nchs);
+    for (int i = 0; i < n; ++i) {
+        const struct kiwi_ch *c = &chs[i];
+        if (c->p.check || !(c->p.f8 || c->p.f4)) continue;
+        const int di = dial_index(c->p.band);
+        const double d8 = di >= 0 ? dials[di].ft8 : 0, d4 = di >= 0 ? dials[di].ft4 : 0;
+        char d[64] = "";
+        if (c->p.f8 && d8 > 0) snprintf(d, sizeof(d), "FT8 %.4f", d8);
+        if (c->p.f4 && d4 > 0) {
+            const size_t l = strlen(d);
+            snprintf(d + l, sizeof(d) - l, "%sFT4 %.4f", l ? ", " : "", d4);
+        }
+        jbuf_item_begin(j);
+        jbuf_kv_str(j, "band", c->p.band);
+        jbuf_kv_str(j, "modes", d);
+        jbuf_kv_str(j, "source", "web888");
+        jbuf_kv_bool(j, "ok", atomic_load(&c->frames) > 0 && !strcmp(state_names[atomic_load(&c->state)], "running"));
+        jbuf_item_end(j);
+    }
+}
 
 void kiwi_json(struct jbuf *j) {
     jbuf_key(j, "kiwi");

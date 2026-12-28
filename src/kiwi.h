@@ -33,6 +33,12 @@ extern const int kiwi_user_tag;
 #define KIWI_USER ((void *) &kiwi_user_tag)
 struct ftx_decode;
 /// A Flex FT8/FT4 decode, for the frequency check (from on_ftx_decode).
+/// The Web-888's FT8/FT4 channels as items of the FT8/FT4 page's band list (source "web888"); frequency-check ones left out.
+void kiwi_ftx_bands(struct jbuf *j);
+/// The Console's list of Web-888 channels ("kw": band, centre, rate, modes, WSPR channel letter).
+void kiwi_wf_json(struct jbuf *j);
+/// Rate and centre of channel idx for its waterfall; false while it isn't tuned.
+bool kiwi_wf_view(int idx, int *rate, double *centre);
 void kiwi_flex_decode(const struct ftx_decode *d);
 
 /// Parses "20:W8,40:W,30:WC" (W = WSPR, 8 = FT8, 4 = FT4, C = CW, R = RTTY). Returns the number of channels.

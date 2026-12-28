@@ -209,6 +209,11 @@ static void check_file(int k) {
     if (!fn[0]) {
         pthread_mutex_lock(&lock);
         if (lists[k].n || mtime[k]) { lists[k].n = 0; dirty = true; }
+        // No log left (the Spots module turned off, or the paths cleared): nothing can be called "new" any more
+        // (VE6KDX 28-Dec: every station popped up as NEW ONE with the module off)
+        any_loaded = false;
+        for (int s = 0; s < NSRC; ++s)
+            if (lists[s].n) any_loaded = true;
         mtime[k] = 0;
         fsize[k] = -1;
         st[0] = '\0';

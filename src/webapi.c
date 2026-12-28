@@ -1009,7 +1009,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         int kind = WF_OFF, idx = -1, eng = -1;
         uint64_t since = 0;
         double lo = NAN, hi = NAN;
-        if (http_param(req->query, "k", v, sizeof(v)) == 0) kind = v[0] == 's' ? WF_SLICE : v[0] == 'i' ? WF_IQ : WF_OFF;
+        if (http_param(req->query, "k", v, sizeof(v)) == 0) kind = v[0] == 's' ? WF_SLICE : v[0] == 'i' ? WF_IQ : v[0] == 'w' ? WF_KIWI : WF_OFF;
         if (http_param(req->query, "i", v, sizeof(v)) == 0) idx = atoi(v);
         if (http_param(req->query, "since", v, sizeof(v)) == 0) since = strtoull(v, NULL, 10);
         if (http_param(req->query, "lo", v, sizeof(v)) == 0 && v[0]) lo = atof(v);
@@ -1033,6 +1033,15 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             if (!(lo == lo) || lo < -half) lo = -half;
             if (!(hi == hi) || hi > half) hi = half;
             eng = wf_select(WF_IQ, idx, q->rate_set, 0, q->centre_mhz, lo, hi, lps_iq[sp]);
+        } else if (kind == WF_KIWI) { // a Web-888 channel (0.39.0)
+            int krate = 0;
+            double kc = 0;
+            if (kiwi_wf_view(idx, &krate, &kc)) {
+                const double half = krate * 0.45;
+                if (!(lo == lo) || lo < -half) lo = -half;
+                if (!(hi == hi) || hi > half) hi = half;
+                eng = wf_select(WF_KIWI, idx, krate, 0, kc, lo, hi, lps_iq[sp]);
+            }
         }
         const size_t cap = 1200000;
         char *buf = malloc(cap);
@@ -1058,6 +1067,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         }
         jbuf_raw(&j, "]");
         iq_json(&j);
+        kiwi_wf_json(&j);
         wf_json(&j, eng, since, since ? 200 : 400);
         jbuf_raw(&j, "}");
         respond_json(resp, buf, jbuf_done(&j));

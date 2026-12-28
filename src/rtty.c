@@ -157,6 +157,7 @@ struct signal {
 
 struct rtty_band {
     char band[8];
+    char rx[12];             // "" = the Flex, "Web-888" (0.39.0)
     double centre_mhz;
     int rate, N, hop;
     int k0, nk;              // detection bins kept: shifted index k0 .. k0+nk-1 (shifted: 0 = -rate/2)
@@ -195,7 +196,8 @@ static pthread_mutex_t plan_lock = PTHREAD_MUTEX_INITIALIZER;
 // Lock order as in cw.c: reg_lock before a band's lock; spot_lock is taken with a band's lock held.
 static pthread_mutex_t reg_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t spot_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct rtty_band *bands[8];
+#define REG_MAX 24 // Flex IQ streams plus Web-888 channels (0.39.0)
+static struct rtty_band *bands[REG_MAX];
 
 #define SPOT_HIST 300
 static struct rtty_spot spot_hist[SPOT_HIST];
@@ -730,7 +732,7 @@ struct rtty_band *rtty_band_start(const char *band, double centre_mhz, int rate,
         return NULL;
     }
     pthread_mutex_lock(&reg_lock);
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < REG_MAX; ++i)
         if (!bands[i]) {
             bands[i] = b;
             break;
@@ -778,7 +780,7 @@ void rtty_band_dump(struct rtty_band *b) {
 void rtty_band_stop(struct rtty_band *b) {
     if (!b) return;
     pthread_mutex_lock(&reg_lock);
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < REG_MAX; ++i)
         if (bands[i] == b) bands[i] = NULL;
     pthread_mutex_unlock(&reg_lock);
     atomic_store(&b->run, false);
@@ -816,11 +818,12 @@ void rtty_json(struct jbuf *j, int max_spots) {
     jbuf_raw(j, "[");
     pthread_mutex_lock(&reg_lock);
     const int64_t t = now_unix();
-    for (int bi = 0; bi < 8; ++bi) {
+    for (int bi = 0; bi < REG_MAX; ++bi) {
         struct rtty_band *b = bands[bi];
         if (!b) continue;
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", b->band);
+        if (b->rx[0]) jbuf_kv_str(j, "rx", b->rx);
         jbuf_kv_num(j, "lo_khz", (b->centre_mhz * 1e6 + b->lo_hz) / 1000, 1);
         jbuf_kv_num(j, "hi_khz", (b->centre_mhz * 1e6 + b->hi_hz) / 1000, 1);
         jbuf_kv_int(j, "dropped", (long long) atomic_load(&b->dropped));
@@ -871,4 +874,8 @@ void rtty_json(struct jbuf *j, int max_spots) {
     jbuf_raw(j, "]");
     pthread_mutex_unlock(&spot_lock);
     jbuf_raw(j, "}");
+}
+
+void rtty_band_label(struct rtty_band *b, const char *rx) {
+    if (b) snprintf(b->rx, sizeof(b->rx), "%s", rx ? rx : "");
 }

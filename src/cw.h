@@ -39,6 +39,8 @@ bool cw_band_segment(const char *band, double *lo, double *hi);
 
 /// Starts a band's decoder thread. rate: IQ samples/s (24000..192000). Returns NULL on failure.
 struct cw_band *cw_band_start(const char *band, double centre_mhz, int rate, cw_spot_cb cb, void *user);
+/// Names the receiver a band is on, for the CW page ("" = the Flex).
+void cw_band_label(struct cw_band *b, const char *rx);
 /// UDP thread: IQ samples (interleaved I,Q, scaled to +-1). Drops them if the decoder falls behind.
 void cw_band_push(struct cw_band *b, const float *iq, size_t frames);
 /// Room left in the IQ ring (frames); for the replay tool, which pushes faster than real time.

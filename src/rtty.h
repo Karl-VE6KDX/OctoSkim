@@ -43,6 +43,8 @@ bool rtty_band_segment(const char *band, double *lo, double *hi);
 /// Starts a band's decoder thread. rate: IQ samples/s (24000..192000). Returns NULL if the stream doesn't cover
 /// the band's RTTY sub-band or on failure.
 struct rtty_band *rtty_band_start(const char *band, double centre_mhz, int rate, rtty_spot_cb cb, void *user);
+/// Names the receiver a band is on, for the RTTY page ("" = the Flex).
+void rtty_band_label(struct rtty_band *b, const char *rx);
 /// UDP thread: IQ samples (interleaved I,Q, scaled to +-1). Drops them if the decoder falls behind.
 void rtty_band_push(struct rtty_band *b, const float *iq, size_t frames);
 /// Room left in the IQ ring (frames) and frames not yet processed (replay tool and tests push faster than real time).

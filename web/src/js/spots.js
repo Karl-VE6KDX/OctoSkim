@@ -133,7 +133,7 @@ $("alTest").addEventListener("click", () => {
 });
 async function pollAlerts() {
   renderAlInline(); // older ones drop out after 30 minutes
-  if (!alCfg.need.length) return;
+  if (!alCfg.need.length || !modOn("spots")) return; // alerts belong to the Spots module
   const p = new URLSearchParams({ age: 15, limit: 300, need: alCfg.need.join(",") });
   if (alCfg.here) p.set("src", "here");
   let d;

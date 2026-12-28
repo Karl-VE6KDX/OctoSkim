@@ -38,7 +38,7 @@ async function pollStatus() {
   const r = st.radio || {}, info = r.info || {}, ver = r.version || {}, rad = r.radio || {}, gps = r.gps || {}, il = r.interlock || {}, h = st.host || {};
   const meters = r.meters || [];
   const health = meters.filter(m => (m.src === "RAD" || m.src === "TX-" || m.src === "AMP") && /^(deg|temp|volts|amps|rpm)/i.test(m.unit || ""));
-  const radioCard = `<div class="card scard"><h4>Radio</h4>${kvList([
+  const radioCard = state && state.radio_version === "Web-888" ? `<div class="card scard"><h4>Radio</h4><p class="sub">No Flex in use: OctoSkim is skimming the Web-888 on its own (Settings &gt; Web-888). Its channels are in the Web-888 card below.</p></div>` : `<div class="card scard"><h4>Radio</h4>${kvList([
     ["Model", esc(info.model || state?.radio_model || "")],
     ["Name", esc(rad.nickname || info.name || "")],
     ["Callsign", esc(rad.callsign || info.callsign || "")],

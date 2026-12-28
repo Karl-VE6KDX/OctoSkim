@@ -149,6 +149,7 @@ function renderHeader() {
   if (s.version) { $("ver").textContent = "v" + s.version; $("verFoot").textContent = "v" + s.version; }
   if (s.profiles !== undefined && s.profiles !== profileList && cfg) { profileList = s.profiles; renderProfiles($("stop_profile").value); }
   const model = s.radio_model ? s.radio_model + ` · ${s.max_slices} slices` : "";
+  if (s.radio_version === "Web-888") $("station").textContent = `Web-888 at ${s.station} · no Flex`; else
   $("station").textContent = [model, s.station ? (s.mflex === 1 ? "own station (multiFLEX)" : s.station.startsWith("OctoSkim") ? "own station" : "following " + s.station) : ""].filter(Boolean).join(" · ");
   const runCls = { running: "ok", connecting: "warn", reconnecting: "warn", error: "bad", stopped: "" }[s.run];
   setDot("dotRadio", runCls);
@@ -300,7 +301,7 @@ function renderTable() {
   const rows = filtered();
   const shown = rows.slice(0, 1500);
   $("rows").innerHTML = shown.map(d => `<tr class="${newIds.has(d.id) ? "new" : ""}">
-    <td>${hhmm(d.slot)}</td><td>${d.band}${d.mode ? ` <span class="lfmode" title="Decoded as ${d.mode}">${d.mode}</span>` : ""}</td><td class="num">${d.snr}</td><td class="num">${d.dt.toFixed(1)}</td>
+    <td>${hhmm(d.slot)}</td><td>${d.band}${d.mode ? ` <span class="lfmode" title="Decoded as ${d.mode}">${d.mode}</span>` : ""}${kiwiLetter(d.slice) ? ` <span class="dim" title="Heard on the Web-888">Web-888</span>` : ""}</td><td class="num">${d.snr}</td><td class="num">${d.dt.toFixed(1)}</td>
     <td class="num">${d.freq.toFixed(6)}</td><td class="num">${d.drift}</td>
     <td class="call ${d.reported ? "" : "dim"}" title="${d.reported ? "" : "Hashed callsign not resolved yet; not reported"}">${esc(d.call)}</td>
     <td>${esc(d.grid)}</td><td class="num">${d.dbm ?? ""}</td><td class="num">${d.km ?? ""}</td></tr>`).join("") ||
@@ -324,6 +325,8 @@ $("btnClear").addEventListener("click", async () => {
 // ---------- band cards ----------
 // Card header in the Console's style (0.27.0): slice letter badge, band, frequency in mono, mode chip, audio meter.
 const fmtMhz = mhz => mhz.toFixed(6).replace(/(\d{3})$/, " $1");
+/// True for a WSPR decode from a Web-888 channel (0.39.0): its channel's source says so.
+function kiwiLetter(l) { return !!l && !!state && (state.slices || []).some(s => s.letter === l && /^Web-888/.test(s.src || "")); }
 function cardTop({ letter, iq, band, mode, mhz, tot, fill, detail, ok }) {
   return `<div class="cch"><span class="cxFl ${iq ? "iq" : ""}${ok === false ? " off" : ""}" title="${ok === false ? "No audio" : ""}">${esc(letter)}</span>
     <div class="cci"><div class="cxR1"><b>${esc(band)}</b>${mhz ? `<span class="f">${fmtMhz(mhz)}</span>` : ""}</div>
@@ -363,7 +366,7 @@ function renderCards() {
     const lf = LF_KEYS[band] && cfg ? lfParse(cfg[LF_KEYS[band]]) : null;
     const modeTag = lf ? [lf.w && "WSPR", lf.fw && "FST4W-" + lf.fw, lf.f && "FST4-" + lf.f].filter(Boolean).join(" + ") : "WSPR";
     return `<div class="card cxc">
-      ${cardTop({ letter: s.src ? "IQ" : s.letter, iq: !!s.src, band, mode: modeTag, mhz: s.dial_mhz, ok: !!s.audio, fill: s.last_fill ?? null,
+      ${cardTop({ letter: s.src ? (/^Web-888/.test(s.src) ? "888" : "IQ") : s.letter, iq: !!s.src, band, mode: modeTag, mhz: s.dial_mhz, ok: !!s.audio, fill: s.last_fill ?? null,
         tot: `${calls} station${calls === 1 ? "" : "s"}`,
         detail: [s.src ? esc(s.src) + " stream" : "DAX audio " + (s.dax || "-"), s.ant ? esc(s.ant.replace("_", " ")) : ""].filter(Boolean).join(" · ") })}
       <div class="spark" title="Decodes per cycle, last hour">${spark}</div>

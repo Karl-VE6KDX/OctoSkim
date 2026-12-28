@@ -10,13 +10,15 @@
 #include <stdint.h>
 #include "json.h"
 
-enum { WF_OFF = 0, WF_SLICE = 1, WF_IQ = 2 };
+enum { WF_OFF = 0, WF_SLICE = 1, WF_IQ = 2, WF_KIWI = 3 };
 #define WF_COLS 768 ///< most columns per line
 
 /// 12 kHz real audio of channel ch (UDP thread). Cheap when that channel isn't being viewed.
 void wf_feed_audio(int ch, const float *s, size_t n);
 /// Complex IQ (interleaved I,Q) of IQ stream idx at its set rate (IQ UDP thread).
 void wf_feed_iq(int idx, const float *iq, size_t frames);
+/// Complex IQ of Web-888 channel idx at its rate (0.39.0).
+void wf_feed_kiwi(int idx, const float *iq, size_t frames);
 
 /// Chooses what to draw: kind/idx, input rate, real (audio) or complex (IQ), base_mhz (dial or stream centre), the
 /// range lo..hi in Hz (audio Hz, or offset from the centre), and lines per second. Returns the engine showing it (-1 = none); the same view keeps its engine and its lines.

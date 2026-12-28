@@ -11,7 +11,7 @@ const CX_PALS = {
   magma: [[0, 0, 0, 4], [.2, 40, 11, 84], [.4, 101, 21, 110], [.6, 177, 52, 100], [.8, 245, 125, 21], [1, 252, 253, 191]],
   grey: [[0, 5, 6, 8], [1, 255, 255, 255]]
 };
-let cxView = null, cxSeq = 0, cxGen = -1, cxMeta = null, cxLines = [], cxBusy = false, cxCh = [], cxIq = [], cxNeed = {}, cxNoise = null;
+let cxView = null, cxSeq = 0, cxGen = -1, cxMeta = null, cxLines = [], cxBusy = false, cxCh = [], cxIq = [], cxKw = [], cxNeed = {}, cxNoise = null;
 let cxBlackDrag = false; // the Brightness slider is being dragged
 let cxLvl = Object.assign({ auto: true, black: -130, range: 45, pal: "ocean", speed: "n" }, JSON.parse(localStorage.getItem("cxLvl") || "{}"));
 let cxDrawnBlack = null, cxLut = null, cxLastSide = 0, cxLastNeed = 0;
@@ -33,13 +33,17 @@ function cxBuildLut() {
 cxBuildLut();
 function cxBlack() { return cxLvl.auto && cxNoise !== null ? cxNoise - 3 : cxLvl.black; }
 function cxDb(v) { return cxMeta.db_floor + v / cxMeta.db_step; }
-function cxKind() { return cxView && cxView.k === "i" ? "iq" : (cxView && cxChFor() && cxChFor().mode !== "WSPR") ? "ft" : "wspr"; }
+function cxKind() { return cxView && (cxView.k === "i" || cxView.k === "w") ? "iq" : (cxView && cxChFor() && cxChFor().mode !== "WSPR") ? "ft" : "wspr"; }
 /// FST4W/FST4 settings of a 630/2200 m slice ({w, fw, f} periods), or null
 function cxLfOf(ch) { const k = ch && LF_KEYS[bandOf(ch.dial_mhz)]; return k && cfg ? lfParse(cfg[k]) : null; }
 /// The modes a slice runs, for labels: "WSPR+FST4" on a 630/2200 m slice with FST4 on
 function cxModes(ch) { const lf = cxLfOf(ch); return lf ? [lf.w && "WSPR", lf.fw && "FST4W", lf.f && "FST4"].filter(Boolean).join("+") : ch.mode; }
 function cxChFor() { return cxView && cxView.k === "s" ? cxCh.find(c => c.i === cxView.i) : null; }
-function cxIqFor() { return cxView && cxView.k === "i" ? cxIq[cxView.i] : null; }
+function cxIqFor() { return cxView && cxView.k === "i" ? cxIq[cxView.i] : cxView && cxView.k === "w" ? cxKw[cxView.i] : null; }
+// Which receiver a decode, CW band or WSPR spot belongs to: a Web-888 channel shows only its own (0.39.0)
+const cxSameRx = (x, q) => (x.rx || "") === (q.rx || "");
+const cxKwLetters = () => cxKw.map(k => k.letter).filter(Boolean);
+const cxWsprOfIq = (d, q) => q.kiwi ? d.slice === q.letter : !cxCh.some(c => c.letter === d.slice) && !cxKwLetters().includes(d.slice);
 const cxBandNum = mhz => bandOf(mhz).replace(/m$/, "");
 
 let cxLastTop = -1;
@@ -177,15 +181,15 @@ function cxDrawSpec() {
   const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "rgba(76,201,240,.35)"); g.addColorStop(1, "rgba(76,201,240,0)");
   ctx.fillStyle = g; ctx.fill();
   // what is being copied right now (CW) at the top
-  if (cxView.k === "i" && cwData) {
-    const q = cxIqFor(), b = q && (cwData.bands || []).find(x => x.band === q.band);
+  if ((cxView.k === "i" || cxView.k === "w") && cwData) {
+    const q = cxIqFor(), b = q && (cwData.bands || []).find(x => x.band === q.band && cxSameRx(x, q));
     const boxes = [];
     for (const sg of b ? b.signals : []) {
       if (!sg.call) continue;
       cxLabel(ctx, cxX(sg.khz / 1000, W), 6 + 12 * segRows, sg.call + (sg.wpm ? " " + sg.wpm : ""), "#ffd166", boxes, W, true);
     }
     // RTTY signals being copied (0.38.0), pink, at their mark frequency
-    const rb = q && rtData && (rtData.bands || []).find(x => x.band === q.band);
+    const rb = q && rtData && (rtData.bands || []).find(x => x.band === q.band && cxSameRx(x, q));
     for (const sg of rb ? rb.signals : []) if (sg.call && sg.q >= 80) cxLabel(ctx, cxX(sg.khz / 1000, W), 6 + 12 * segRows, sg.call + " RTTY", "#ff8fc8", boxes, W, true);
   }
 }
@@ -231,8 +235,8 @@ function cxTags() {
     for (const r of ftData.decodes || []) if (r.band === band && r.mode === ch.mode) out.push({ mhz: r.mhz, t: r.t + len + .5, text: r.call || r.text.split(" ")[0], col: cxColour(r.call, r.text, r.cq) });
   } else if (q) {
     if (cwData) for (const s of cwData.spots || []) if (s.band === q.band) out.push({ mhz: s.khz / 1000, t: s.t, text: s.call + (s.wpm ? " " + s.wpm : ""), col: cxColour(s.call, "", s.cq) });
-    if (ftData) for (const r of ftData.decodes || []) if (r.band === q.band) out.push({ mhz: r.mhz, t: r.t + (r.mode === "FT4" ? 5.5 : 13.1), text: r.call || r.text.split(" ")[0], col: cxColour(r.call, r.text, r.cq) });
-    for (const d of decodes) if (bandOf(d.dial) === q.band + "m" && !cxCh.some(c => c.letter === d.slice)) out.push({ mhz: d.freq, t: d.slot + 112, text: d.call, col: cxColour(d.call, "", false) });
+    if (ftData) for (const r of ftData.decodes || []) if (r.band === q.band && cxSameRx(r, q)) out.push({ mhz: r.mhz, t: r.t + (r.mode === "FT4" ? 5.5 : 13.1), text: r.call || r.text.split(" ")[0], col: cxColour(r.call, r.text, r.cq) });
+    for (const d of decodes) if (bandOf(d.dial) === q.band + "m" && cxWsprOfIq(d, q)) out.push({ mhz: d.freq, t: d.slot + 112, text: d.call, col: cxColour(d.call, "", false) });
   }
   return out;
 }
@@ -282,6 +286,14 @@ function cxRenderRail() {
         `<span class="cxR2"><span>${esc(q.modes || "starting")}${q.ant_radio || q.ant ? " · " + esc((q.ant_radio || q.ant).replace("_", " ")) : ""}</span><span>${q.rate_set / 1000} kHz</span></span></span></button>`;
     });
   }
+  if (cxKw.length) { // Web-888 channels (0.39.0)
+    h += '<div class="cxRl" style="margin-top:6px">WEB-888</div>';
+    cxKw.forEach((q, i) => {
+      const on = cxView && cxView.k === "w" && cxView.i === i, half = q.rate_set * 0.45 / 1e6;
+      h += `<button class="cxSl${on ? " on" : ""}" data-k="w" data-i="${i}"><span class="cxFl iq">888</span><span class="cxSi"><span class="cxR1"><b>${esc(q.band)}m</b><span class="f">${q.rate_set ? (q.centre_mhz - half).toFixed(3) + "–" + (q.centre_mhz + half).toFixed(3) : "connecting"}</span></span>` +
+        `<span class="cxR2"><span>${esc(q.check ? "FT8 (frequency check)" : q.modes || "")}</span><span>${q.rate_set ? q.rate_set / 1000 + " kHz" : ""}</span></span></span></button>`;
+    });
+  }
   const ys = (state && state.yours) || [];
   if (ys.length) {
     h += '<div class="cxRl" style="margin-top:6px">' + (state && state.mflex === 1 ? "SMARTSDR" : "YOURS") + '</div>';
@@ -317,7 +329,7 @@ function cxRenderHead() {
     } else if (!/^APRS/.test(ch.mode)) chips = '<span class="lg" style="background:#3fd28a;color:#06231a">CQ</span><span class="lg" style="background:#ff6b6b;color:#2a0808">New one</span><span class="lg" style="background:#ffa94d;color:#2a1500">New band/mode</span><span class="lg" style="background:#ffd166;color:#2a1d00">Calling you</span>';
   } else if (q) {
     const half = q.rate_set * 0.46 / 1e6;
-    $("cxName").textContent = `IQ · ${q.band}m`;
+    $("cxName").textContent = `${q.kiwi ? "Web-888" : "IQ"} · ${q.band}m`;
     $("cxFreq").textContent = `${(q.centre_mhz - half).toFixed(3)}–${(q.centre_mhz + half).toFixed(3)}`;
     $("cxTag").textContent = [q.rate_set / 1000 + " kHz", q.modes].filter(Boolean).join(" · ");
     const whole = cxView.lo === undefined;
@@ -388,8 +400,8 @@ function cxRenderSide() {
   } else if (q && !/\bCW\b/.test(q.modes || "")) {
     // An IQ stream that isn't skimming CW: list what it does decode (FT8/FT4 and WSPR inside its range).
     const half = (q.rate_set || 48000) / 2e6 * 0.92, lo = q.centre_mhz - half, hi = q.centre_mhz + half;
-    const ft = ftData ? (ftData.decodes || []).filter(r => r.band === q.band && r.mhz >= lo && r.mhz <= hi) : [];
-    const ws = decodes.filter(d => d.freq >= lo && d.freq <= hi && !(cxCh || []).some(c => c.letter === d.slice)).slice(-100);
+    const ft = ftData ? (ftData.decodes || []).filter(r => r.band === q.band && cxSameRx(r, q) && r.mhz >= lo && r.mhz <= hi) : [];
+    const ws = decodes.filter(d => d.freq >= lo && d.freq <= hi && cxWsprOfIq(d, q)).slice(-100);
     const all = ft.map(r => ({ t: r.t, mode: r.mode, call: r.call }))
       .concat(ws.map(d => ({ t: d.slot, mode: "WSPR", call: d.call })));
     // Laid out like a WSPR slice: a section per FT mode (time, message, dB), then WSPR (call, grid, dB, km).
@@ -403,7 +415,7 @@ function cxRenderSide() {
     const hour = all.filter(r => r.t > now - 3600), calls = new Set(hour.map(r => r.call).filter(Boolean));
     stats = [["Decodes, last hour", hour.length], ["Stations, last hour", calls.size], ["WSPR, last hour", hour.filter(r => r.mode === "WSPR").length], ["IQ lost, per min", q.lost_per_min ?? "–"]];
   } else if (q) {
-    const spots = cwData ? (cwData.spots || []).filter(s => s.band === q.band) : [], b = cwData && (cwData.bands || []).find(x => x.band === q.band);
+    const spots = cwData ? (cwData.spots || []).filter(s => s.band === q.band) : [], b = cwData && (cwData.bands || []).find(x => x.band === q.band && cxSameRx(x, q));
     title = `CW skimmer, ${q.band}m`; sub = "spots, newest first";
     th = `<tr><th>${tzLabel()}</th><th>Call</th><th class="n">kHz</th><th class="n">WPM</th><th></th></tr>`;
     rows = spots.slice(0, 80).map(s => `<tr class="${cxColour(s.call, "", false) === "#ff6b6b" ? "nw" : ""}"><td>${hhmm(s.t)}</td><td class="c" style="color:${cxColour(s.call, "", s.cq)}">${esc(s.call)}</td><td class="n">${s.khz.toFixed(1)}</td><td class="n">${s.wpm || ""}</td><td>${s.cq ? "CQ" : ""}</td></tr>`).join("");
@@ -430,10 +442,11 @@ async function cxPoll() {
     if (v) { p.set("k", v.k); p.set("i", v.i); if (v.lo !== undefined) { p.set("lo", v.lo); p.set("hi", v.hi); } }
     const r = await (await fetch("/api/wf?" + p)).json();
     if (v !== cxView) return; // the view changed while this was on its way
-    const chKey = JSON.stringify(r.ch) + JSON.stringify((r.iq || []).map(q => [q.band, q.centre_mhz, q.rate_set, q.modes]));
+    const chKey = JSON.stringify(r.ch) + JSON.stringify((r.iq || []).concat(r.kw || []).map(q => [q.band, q.centre_mhz, q.rate_set, q.modes]));
     cxCh = r.ch || []; cxIq = r.iq || [];
+    cxKw = (r.kw || []).map(k => ({ ...k, kiwi: true, rx: "Web-888", ant: "Web-888" }));
     if ($("cxRail").dataset.k !== chKey) { $("cxRail").dataset.k = chKey; cxRenderRail(); }
-    const valid = v && (v.k === "s" ? cxCh.some(c => c.i === v.i) : v.i < cxIq.length);
+    const valid = v && (v.k === "s" ? cxCh.some(c => c.i === v.i) : v.k === "w" ? v.i < cxKw.length : v.i < cxIq.length);
     if (!valid) {
       const nv = cxCh.length ? { k: "s", i: cxCh[0].i } : cxIq.length ? { k: "i", i: 0 } : null;
       if (nv && JSON.stringify(nv) !== JSON.stringify(v)) { cxBusy = false; cxSetView(nv); return; }
