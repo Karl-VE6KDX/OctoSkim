@@ -121,7 +121,7 @@ def main():
 
     home = f"""
 <h1>One program. Every slice. Every mode.</h1>
-<p class="lead">OctoSkim is a skimmer for FlexRadio 6000, 8000 and Aurora series radios. It decodes WSPR, FST4W, FST4,
+<p class="lead">OctoSkim is a skimmer for FlexRadio 6000, 8000 and Aurora series radios, and for the Web-888 and KiwiSDR receivers. It decodes WSPR, FST4W, FST4,
 FT8, FT4, CW and RTTY on up to 8 slices and 4 wide IQ streams at once, plus APRS on 2 m and HF with a live map and an optional
 iGate. It puts the calls on your panadapters and reports to WSPRnet, PSKReporter and APRS-IS (and to the Reverse Beacon
 Network through RBN's Aggregator), without running a copy of WSJT-X for every slice.</p>
@@ -136,6 +136,7 @@ Network through RBN's Aggregator), without running a copy of WSJT-X for every sl
 <div class="card"><h3>DXCC needs and alerts</h3><p>Reads your N1MM or LoTW log, colours what you need, and alerts on new ones from your own decodes and the DX cluster.</p></div>
 <div class="card"><h3>Antennas by time</h3><p>Time slots by the clock or by sunrise and sunset, each with its own bands, antennas and amplifier band, and two band sets that can take turns.</p></div>
 <div class="card"><h3>APRS on 2 m and HF</h3><p>1200 baud APRS on 2 m and 300 baud HF APRS (30 m and others) on one map: stations, tracks and packets, the farthest heard, and an optional receive-only iGate.</p></div>
+<div class="card"><h3>Web-888 and KiwiSDR</h3><p>Adds a Web-888 or KiwiSDR as a second receiver, next to the Flex for more bands or to compare antennas station by station, or on its own with no Flex. Its GPS clock also checks the Flex's frequency.</p></div>
 <div class="card"><h3>Antenna Genius</h3><p>With a 4O3A Antenna Genius, OctoSkim picks the receive antenna for the bands it skims on each radio input, and hands the port back when SmartSDR needs it. It never changes TX.</p></div>
 </div>
 <figure><img src="img/bands.png" alt="WSPR band cards"><figcaption>One card per band, with the last hour of activity.</figcaption></figure>
@@ -164,7 +165,7 @@ your home network, and can start it when you sign in. Updating is the same: run 
 <p><b>Source code (tar.gz)</b> on the release page is the source. Unpack it and run <code>sh install.sh</code>: it installs what it needs, builds
 OctoSkim and runs it as a service that starts at boot.</p>
 <h2>What you need</h2>
-<ul><li>A FlexRadio FLEX-6000, FLEX-8000 or Aurora series radio on your network (SmartSDR v3 or v4 firmware).</li>
+<ul><li>A FlexRadio FLEX-6000, FLEX-8000 or Aurora series radio on your network (SmartSDR v3 or v4 firmware), and/or a Web-888 or KiwiSDR receiver.</li>
 <li>A PC on the same network. About 1 CPU core for 8 WSPR bands; more for CW skimming.</li>
 <li>Your callsign and grid square, for uploading spots.</li></ul>
 <p>Then open the <a href="guide.html#quick">Quick start</a>.</p>

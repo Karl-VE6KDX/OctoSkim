@@ -2,7 +2,7 @@
 
 <h1 align="center">OctoSkim</h1>
 
-<p align="center">A multi-mode skimmer for FlexRadio 6000/8000-series radios: WSPR, FST4W, FST4, FT8, FT4, CW, RTTY and APRS (2 m and HF),<br>
+<p align="center">A multi-mode skimmer for FlexRadio 6000/8000-series radios and the Web-888 / KiwiSDR: WSPR, FST4W, FST4, FT8, FT4, CW, RTTY and APRS (2 m and HF),<br>
 decoded from slices and IQ streams in one program, with spots to the panadapter, WSPRnet, PSKReporter, APRS-IS and cluster software.</p>
 
 <p align="center"><i>OctoSkim was called FlexSkim up to version 0.31.0. Updating keeps your settings.</i></p>
@@ -48,9 +48,11 @@ Run on the air on FLEX-6700s, a FLEX-6400 and a FLEX-8600M (SmartSDR v4.x). Octo
 IQ streams to it: 8 slices on a 6700, 4 on a 6600/6500/8600/AU-520, 2 on a 6400/6300/8400/AU-510. Other models
 were only tested against a simulated radio, so reports are welcome (Settings > Troubleshooting > Save support report).
 
-**Web-888 and KiwiSDR** (0.39.0): OctoSkim can also take IQ from up to 13 channels of a Web-888 (or a KiwiSDR) on your
+**Web-888 and KiwiSDR** (0.39.0): OctoSkim can also take IQ from up to 12-13 channels of a Web-888 (or a KiwiSDR) on your
 network, next to the Flex for more bands, or on its own with no Flex. It decodes WSPR, FT8, FT4, CW and RTTY from them
-with the same decoders, and compares the Flex's frequency with the Web-888's GPS-corrected clock.
+with the same decoders, and compares the Flex's frequency with the Web-888's GPS-corrected clock. Bands both receivers
+have run on both, so you can compare the antennas and receivers station by station; WSPRnet and PSKReporter still get
+one report per station. Tested on air with a Web-888 (firmware v2026.1106, 12 kHz channels) next to a FLEX-6700.
 
 ## Install
 
