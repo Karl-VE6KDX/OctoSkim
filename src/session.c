@@ -934,6 +934,18 @@ static void iq_api_status(uint32_t from, int ntok, char **tok, void *user) {
 /// connection, "client bind client_id=<station>", "client udpport", then the stream. In "follow SmartSDR" mode
 /// OctoSkim's own connection is already bound, but a separate one keeps the IQ apart there too.
 static struct flex_api *open_iq_connection(void) {
+    if (g.iq_api_open && !atomic_load(&g.iq_api.closed) && g.iq_udp_fd >= 0) {
+        // Kept from the last session (0.38.2): only its UDP reader stopped.
+        g.iq_udp_started = pthread_create(&g.iq_udp_thr, NULL, iq_udp_main, NULL) == 0;
+        fprintf(stderr, "[iq] kept the second connection (handle 0x%08X), IQ on the same UDP port\n", g.iq_api.handle);
+        return &g.iq_api;
+    }
+    if (g.iq_api_open) { // kept, but it dropped meanwhile
+        flex_api_close(&g.iq_api);
+        g.iq_api_open = false;
+        if (g.iq_udp_fd >= 0) sock_close(g.iq_udp_fd);
+        g.iq_udp_fd = -1;
+    }
     const char *uuid = g.own_station ? g.run_cfg.gui_client_id : g.gui_uuid;
     if (!uuid[0]) {
         fprintf(stderr, "[iq] no station client id to bind to; IQ commands go on the main connection\n");
@@ -1991,6 +2003,23 @@ void amp_state_json(char *out, size_t len) {
 /// Runs one connection to the radio until it is stopped, restarted or lost.
 /// Returns true if the caller should retry automatically (connection failed or was lost).
 bool session_ok; // the last session got as far as skimming (resets the retry back-off)
+// 0.38.2: a settings restart or a plan switch keeps the connection(s) to the radio and sets up again on them.
+// VE6KDX 27-Dec: at sunset the switch to a plan with more receivers hung up and dialled straight back in; the 6700
+// took the new connection but never greeted it, and nothing (AetherSDR either) could connect until a power cycle.
+bool link_kept;      // the last session left g.api (and the IQ connection) open for the next one
+bool last_connected; // the last session got a greeting from the radio
+bool radio_silent;   // the radio takes connections but sends no greeting
+static int64_t silent_since;
+
+/// Can the next session use the open connection? Only for OctoSkim's own station, with the same radio and mode.
+static bool link_reusable(void) {
+    pthread_mutex_lock(&g.cfg_lock);
+    const struct config nx = config_effective(&g.cfg);
+    pthread_mutex_unlock(&g.cfg_lock);
+    const struct config *rc = &g.run_cfg;
+    return !strcmp(nx.host, rc->host) && nx.standalone == rc->standalone && nx.manage_slices == rc->manage_slices &&
+           nx.multiflex == rc->multiflex && nx.udp_port == rc->udp_port && nx.manage_slices && !g.share_bound;
+}
 
 bool run_session(void) {
     pthread_mutex_lock(&g.cfg_lock);
@@ -1998,15 +2027,31 @@ bool run_session(void) {
     atomic_store(&g.live_change, false); // a fresh setup has them all
     pthread_mutex_unlock(&g.cfg_lock);
     const struct config *cfg = &g.run_cfg;
+    const bool kept = link_kept && !atomic_load(&g.api.closed);
+    if (link_kept && !kept) { // the kept connection dropped in between: close what is left of it
+        if (g.ping_started) {
+            atomic_store(&g.pinging, false);
+            pthread_join(g.ping_thr, NULL);
+            g.ping_started = false;
+        }
+        if (g.iq_api_open) flex_api_close(&g.iq_api), g.iq_api_open = false;
+        if (g.iq_udp_fd >= 0) sock_close(g.iq_udp_fd);
+        flex_api_close(&g.api);
+        if (g.udp_fd >= 0) sock_close(g.udp_fd);
+    }
+    link_kept = false;
 
-    // Reset per-session state.
+    // Reset per-session state. On a kept connection the radio's slice and panadapter lists stay: its status
+    // messages keep them up to date, and nothing would send them again.
     pthread_mutex_lock(&g.disc_lock);
-    if (g.gui_handle) g.prev_handle = g.gui_handle;
-    g.gui_handle = 0;
-    g.gui_uuid[0] = g.gui_station[0] = g.station_list[0] = '\0';
-    g.stations_seen = 0;
-    memset(g.slices, 0, sizeof(g.slices));
-    memset(g.radio_pans, 0, sizeof(g.radio_pans));
+    if (!kept) {
+        if (g.gui_handle) g.prev_handle = g.gui_handle;
+        g.gui_handle = 0;
+        g.gui_uuid[0] = g.gui_station[0] = g.station_list[0] = '\0';
+        g.stations_seen = 0;
+        memset(g.slices, 0, sizeof(g.slices));
+        memset(g.radio_pans, 0, sizeof(g.radio_pans));
+    }
     pthread_mutex_unlock(&g.disc_lock);
     for (int k = 0; k < 16; ++k) g.prev_created[k] = g.prev_created[k] || g.created[k];
     memset(g.created, 0, sizeof(g.created));
@@ -2036,22 +2081,40 @@ bool run_session(void) {
     atomic_store(&g.nch, 0);
     iq_reset();
     iq_set_tap(wspr_tap);
-    g.iq_udp_fd = -1;
-    g.use_udp_register = false;
-    g.udp_fd = -1;
+    if (!kept) {
+        g.iq_udp_fd = -1;
+        g.use_udp_register = false;
+        g.udp_fd = -1;
+        state_set_radio("", "");
+    }
     state_clear_slices();
-    state_set_radio("", "");
 
     if (!cfg->host[0]) {
         state_set_run(RS_ERROR, "No radio IP set. Enter it in Settings.");
         return false;
     }
-    state_set_run(RS_CONNECTING, "Connecting to %s", cfg->host);
-    if (flex_api_connect(&g.api, cfg->host, on_status, NULL) != 0) {
-        state_set_run(RS_RECONNECTING, "Cannot reach the radio at %s. Retrying every %d s.", cfg->host, RECONNECT_S);
+    if (kept) state_set_run(RS_CONNECTING, "Setting up the new band set (same connection to %s)", cfg->host);
+    else if (!(radio_silent && silent_since && (int64_t) time(NULL) - silent_since >= 300)) // keep the power-cycle note up
+        state_set_run(RS_CONNECTING, "Connecting to %s", cfg->host);
+    last_connected = kept;
+    if (!kept && flex_api_connect(&g.api, cfg->host, on_status, NULL) != 0) {
+        const int64_t now = (int64_t) time(NULL);
+        radio_silent = g.api.no_greeting;
+        if (!radio_silent) silent_since = 0;
+        else if (!silent_since) silent_since = now;
+        if (radio_silent && now - silent_since >= 300) {
+            fprintf(stderr, "[state] the radio has taken connections without answering for %lld min: it has locked up\n",
+                    (long long) ((now - silent_since) / 60));
+            state_set_run(RS_RECONNECTING, "The radio at %s is on the network, but its control side has stopped answering "
+                                           "(SmartSDR and AetherSDR can't connect either). Power-cycle the radio: OctoSkim "
+                                           "connects again by itself.", cfg->host);
+        } else state_set_run(RS_RECONNECTING, "Cannot reach the radio at %s. Retrying every %d s.", cfg->host, RECONNECT_S);
         return true;
     }
-    g.api.log_status = g.verbose;
+    radio_silent = false;
+    silent_since = 0;
+    last_connected = true;
+    if (!kept) g.api.log_status = g.verbose;
     bool retry = false;
     pthread_t udp_thr, asm_thr, dec_thr[18];
     int ndec = 0;
@@ -2059,6 +2122,8 @@ bool run_session(void) {
     uint32_t code;
     char msg[256];
     int udp_port;
+    bool skimming = false;
+    if (kept) goto relink;
 
     {
         struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM}, *res = NULL;
@@ -2251,6 +2316,16 @@ bool run_session(void) {
                                        : "[profile] could not save your layout as \"%s\"\n", SAVED_LAYOUT);
     }
     if (cfg->manage_slices) clear_radio(cfg->keep_slice, true, NULL);
+    goto slices_ready;
+
+relink:
+    // Same connection, same station: close whatever OctoSkim had open that is still there, then set up as usual.
+    fprintf(stderr, "[setup] kept the connection to the radio (handle 0x%08X): setting up the new band set on it\n",
+            g.api.handle);
+    state_set_radio(g.api.version, cfg->standalone ? "OctoSkim (own station)" : "OctoSkim (own station, sharing)");
+    if (!cfg->standalone) clear_radio("", true, NULL);
+    else clear_radio("", false, g.prev_created);
+    memset(g.prev_created, 0, sizeof(g.prev_created));
 
 slices_ready:
     close_orphan_iq_pans();
@@ -2575,6 +2650,7 @@ slices_ready:
                     nw + nv ? " The first full WSPR slot starts at the next even UTC minute." : "");
         }
         session_ok = true;
+        skimming = true;
         // Amplifier band data: a CAT/BCD cable set to "TX Slice" reports the TX slice's frequency, and a band-switched
         // amp (a band-switched amplifier) picks its band and antenna from it. OctoSkim's slices are opened with tx=0; without a
         // TX slice the radio reports some other slice (VE6KDX's amp went to 6 m). If the user picked a band, make that
@@ -2737,8 +2813,11 @@ slices_ready:
         }
     }
 
-out:
-    if (g.ping_started) {
+out:;
+    // Keep the connection for the next session when this one ends only because the settings or the plan changed.
+    const bool keep = !retry && skimming && g.own_station && !atomic_load(&g.api.closed) && atomic_load(&g.restart) &&
+                      !atomic_load(&g.quit) && atomic_load(&g.want_run) && link_reusable();
+    if (g.ping_started && !keep) {
         atomic_store(&g.pinging, false);
         pthread_join(g.ping_thr, NULL);
         g.ping_started = false;
@@ -2763,20 +2842,25 @@ out:
         pthread_join(g.iq_udp_thr, NULL);
         g.iq_udp_started = false;
     }
-    if (g.iq_udp_fd >= 0) sock_close(g.iq_udp_fd);
-    g.iq_udp_fd = -1;
+    if (!keep) {
+        if (g.iq_udp_fd >= 0) sock_close(g.iq_udp_fd);
+        g.iq_udp_fd = -1;
+    }
 #ifdef HAVE_CW
     cw_stop_streams();
 #endif
     iq_session_end();
-    if (g.iq_api_open) {
+    if (g.iq_api_open && !keep) {
         flex_api_close(&g.iq_api);
         g.iq_api_open = false;
     }
     iq_ctl = NULL;
-    flex_api_close(&g.api);
-    if (g.udp_fd >= 0) sock_close(g.udp_fd);
-    g.udp_fd = -1;
+    if (!keep) {
+        flex_api_close(&g.api);
+        if (g.udp_fd >= 0) sock_close(g.udp_fd);
+        g.udp_fd = -1;
+    }
+    link_kept = keep;
     const int nch = atomic_load(&g.nch);
     atomic_store(&g.nch, 0);
     for (int i = 0; i < nch; ++i) {

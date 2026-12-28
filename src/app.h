@@ -342,6 +342,7 @@ void sched_state_json(char *out, size_t len);
 void amp_state_json(char *out, size_t len);
 extern pthread_t sched_thr;
 extern bool session_ok;
+extern bool link_kept, last_connected, radio_silent;
 void *udp_main(void *arg);
 long long udp_rcvbuf_errors(void);
 void udp_register(void);

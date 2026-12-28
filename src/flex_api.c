@@ -173,6 +173,7 @@ int flex_api_connect(struct flex_api *api, const char *host, flex_status_cb cb, 
                             "old session? power-cycling the radio clears it). Trying again.\n");
             sock_close(api->fd);
             api->fd = -1;
+            api->no_greeting = true;
             return -1;
         }
         if (line[0] == 'V') {
