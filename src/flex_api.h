@@ -48,6 +48,7 @@ struct flex_api {
     flex_status_cb status_cb;
     void *user;
     bool log_status;             // print every status line (debug)
+    bool no_greeting;            // the last connect: TCP accepted, but the radio sent no greeting (0.38.2)
 };
 
 int flex_api_connect(struct flex_api *api, const char *host, flex_status_cb cb, void *user);

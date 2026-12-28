@@ -4,6 +4,13 @@ The version is set once, in `CMakeLists.txt` (`project(octoskim VERSION x.y.z ..
 web page header, in WSPRnet's User-Agent (`OctoSkim-x.y.z`; the spot list's Version column gets `OctoSkim` + the middle number, e.g. `OctoSkim32`) and in the .deb package name. `octoskim --version` prints it.
 Bump the last number for fixes and the middle one for new features.
 
+## 0.38.2 (2026-12-28): plan switches keep the radio connection
+
+- **Plan switches and Save no longer hang up on the radio.** When the schedule switched to a plan with a different number of slices or IQ streams (sunset, sunrise), or after Save, OctoSkim closed its connections to the radio and dialled straight back in. On VE6KDX's 6700 that left the radio's control side stuck at sunset: it took new connections but never answered them, and SmartSDR and AetherSDR couldn't connect either until the radio was power-cycled. OctoSkim now keeps both connections open, closes its slices, panadapters and streams on them, and sets up the new plan on the same connections.
+- When OctoSkim does have to connect again (a changed radio address or mode), it waits 10 s first so the radio can finish closing the last session.
+- **"The radio has stopped answering"**: if the radio takes connections but sends nothing back for 5 minutes, the message bar says so and asks for a power cycle, instead of the plain "Cannot reach the radio". In that state OctoSkim tries every minute (it backed off to every 5 minutes), so it is back on the air within a minute of the power cycle.
+- Help and README: OctoSkim has also been run on the air on a FLEX-6400 and a FLEX-8600M.
+
 ## 0.38.1 (2026-12-25): RBN Aggregator sign-in fix
 
 - **RBN Aggregator works with OctoSkim's telnet port**: Aggregator asks `SKIMMER/SETT` as soon as it connects, before it signs in, and forwards nothing from a skimmer that doesn't answer it. OctoSkim took that question for a callsign, so Aggregator sat at "Waiting for connection to the primary Skimmer". OctoSkim now answers SETT at any time, also lists the RTTY segments it skims in the answer, and skips telnet option bytes cleanly. Aggregator also reads the sign-in greeting line by line and accepts only a Skimmer Server-style one, so the telnet port now greets, prompts and writes spot lines in Skimmer Server's layout (OctoSkim and its version are named in the operator field). A client that asks SETT gets CW and RTTY spots only; FT8/FT4 go to Aggregator over the WSJT-X UDP output.

@@ -1327,14 +1327,25 @@ int main(int argc, char **argv) {
         atomic_store(&g.restart, false);
         const bool retry = run_session();
         if (atomic_load(&g.quit)) break;
-        if (atomic_load(&g.restart)) continue; // settings changed or Start pressed: reconnect straight away
+        if (atomic_load(&g.restart)) {
+            // Settings changed, a plan switch, or Start pressed. With the connection kept, set up again at once.
+            // Otherwise give the radio 10 s to finish closing the last session first (0.38.2: VE6KDX's 6700 locked up
+            // when OctoSkim dialled straight back in).
+            if (!link_kept && last_connected) {
+                fprintf(stderr, "[state] waiting 10 s before connecting again, so the radio can finish closing the last session\n");
+                state_set_run(RS_CONNECTING, "Waiting 10 s for the radio to close the last session");
+                for (int i = 0; i < 40 && atomic_load(&g.want_run) && !atomic_load(&g.quit); ++i) sleep_ms(250);
+            }
+            continue;
+        }
         if (!atomic_load(&g.want_run)) continue;
         if (retry) {
             // Back off when the radio keeps refusing: each try opens and closes things, and the radio's relays click.
             static int fails;
             fails = session_ok ? 0 : fails + 1;
             session_ok = false;
-            const int wait_s = fails <= 2 ? RECONNECT_S : fails <= 5 ? 60 : 300;
+            int wait_s = fails <= 2 ? RECONNECT_S : fails <= 5 ? 60 : 300;
+            if (radio_silent && wait_s > 60) wait_s = 60; // a locked-up radio: be back within a minute of its power cycle
             if (wait_s > RECONNECT_S) fprintf(stderr, "[state] %d failed tries in a row: next try in %d s\n", fails, wait_s);
             for (int i = 0; i < wait_s * 4 && atomic_load(&g.want_run) && !atomic_load(&g.quit) &&
                             !atomic_load(&g.restart);
