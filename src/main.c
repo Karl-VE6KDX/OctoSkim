@@ -700,6 +700,8 @@ struct config config_effective(const struct config *in) {
     if (!config_module_on(in, "sched")) c.sched_on = false;
     if (!config_module_on(in, "ag")) c.ag = false;
     if (!config_module_on(in, "amp")) c.amp_mhz = 0;
+    if (!config_module_on(in, "kiwi")) c.kiwi_host[0] = 0;
+    if (!c.kiwi_host[0]) c.kiwi_only = false;
     return c;
 }
 
@@ -825,7 +827,7 @@ struct ddc {
     unsigned renorm;
 };
 
-static struct ddc *ddc_new(int rate, double shift_hz) {
+struct ddc *ddc_new(int rate, double shift_hz) {
     struct ddc *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
     d->rate = rate;
@@ -925,7 +927,8 @@ void wspr_tap(void *user, const float *iq, size_t frames) {
     const uint64_t pk = c->iq_rem / 64;
     c->iq_rem -= pk * 64;
     if (pk && c->packets == 0)
-        fprintf(stderr, "[iq %sm] %s from the IQ stream: audio arriving\n", iqp[c->iq_idx].band, c->aprs ? "HF APRS" : "WSPR");
+        fprintf(stderr, "[%s %sm] %s from the %s: audio arriving\n", c->kiwi ? "web-888" : "iq", c->iq_band,
+                c->aprs ? "HF APRS" : "WSPR", c->kiwi ? "Web-888 channel" : "IQ stream");
     const uint64_t before = c->packets;
     c->packets += pk;
     c->seq_lost += lost_out / 64;
@@ -983,6 +986,10 @@ static void on_rtty_spot(const struct rtty_spot *r, void *user) {
     printf("%s RTTY %4d %11.6f %-10s %s| %s\n", hhmm, r->snr_db, r->freq_mhz, r->call, r->cq ? "CQ " : "", r->text);
     fflush(stdout);
 }
+
+/// The Web-888 channels' CW and RTTY decoders report through the same paths as the Flex IQ streams (0.39.0).
+void kiwi_cw_spot(const struct cw_spot *c, void *user) { on_cw_spot(c, user); }
+void kiwi_rtty_spot(const struct rtty_spot *r, void *user) { on_rtty_spot(r, user); }
 
 /// Telnet SKIMMER/SETT reply: the CW and RTTY segments being skimmed, in kHz, overlaps merged (stream `now` has just
 /// started one).

@@ -4,6 +4,16 @@ The version is set once, in `CMakeLists.txt` (`project(octoskim VERSION x.y.z ..
 web page header, in WSPRnet's User-Agent (`OctoSkim-x.y.z`; the spot list's Version column gets `OctoSkim` + the middle number, e.g. `OctoSkim32`) and in the .deb package name. `octoskim --version` prints it.
 Bump the last number for fixes and the middle one for new features.
 
+## 0.39.0 (2026-12-28): Web-888 and KiwiSDR receivers
+
+- **Web-888 / KiwiSDR as an extra receiver** (new module, Settings > Modules, then Settings > Web-888). OctoSkim takes IQ from up to 13 receiver channels over the receiver's own network protocol and decodes WSPR, FT8, FT4, CW and RTTY from them with the same decoders as the Flex. Spots and uploads are the station's own (WSPRnet, PSKReporter, telnet, Spots page). Use it **next to the Flex** for more bands (a mode the Flex already decodes on a band is left to the Flex) or **on its own**, with no Flex at all.
+- Channels are planned for the receiver's channel width (12, 24 or 36 kHz, read from the receiver): as many modes of a band as fit share one channel, the rest get another. CW and RTTY ride along where the channel reaches their segment.
+- A channel that drops reconnects by itself; a wrong password, a full receiver and the receiver's one-connection-per-address setting are named in the Status card.
+- **Flex frequency check**: next to the Flex, one Web-888 channel also decodes FT8 on a band the Flex has FT8 on, only to compare. The Web-888's clock is corrected from its GPS, so the same message heard by both shows how far off the Flex reads (Hz and parts per billion) on the Status page. The duplicate decodes are not reported.
+- Status page: a Web-888 card (band, modes, centre, width, IQ arriving, level, reconnects) and the frequency check. Up to 25 receivers in all (Flex slices, IQ streams and Web-888 channels).
+- The CW, RTTY and FT8/FT4 decoders now also work on 12 kHz IQ (they needed 24 kHz).
+- tools/kiwisim: a Web-888/KiwiSDR simulator for testing (WSPR, FT8 and CW test signals).
+
 ## 0.38.2 (2026-12-28): plan switches keep the radio connection
 
 - **Plan switches and Save no longer hang up on the radio.** When the schedule switched to a plan with a different number of slices or IQ streams (sunset, sunrise), or after Save, OctoSkim closed its connections to the radio and dialled straight back in. On VE6KDX's 6700 that left the radio's control side stuck at sunset: it took new connections but never answered them, and SmartSDR and AetherSDR couldn't connect either until the radio was power-cycled. OctoSkim now keeps both connections open, closes its slices, panadapters and streams on them, and sets up the new plan on the same connections.

@@ -28,6 +28,7 @@
 #ifdef HAVE_CW
 #include "cw.h"
 #include "ftx.h"
+#include "kiwi.h"
 #include "outfeed.h"
 #include "sched.h"
 #endif
@@ -192,7 +193,6 @@ static const char *ftx_suspect(const struct ftx_decode *d, char *why, size_t len
 }
 
 void on_ftx_decode(const struct ftx_decode *d, void *user) {
-    (void) user;
     {
         char why[48];
         if (ftx_suspect(d, why, sizeof(why))) {
@@ -200,6 +200,7 @@ void on_ftx_decode(const struct ftx_decode *d, void *user) {
             return;
         }
     }
+    if (user != KIWI_USER) kiwi_flex_decode(d); // the Flex's own: for the frequency check against the Web-888
     char hms[16];
     const time_t t = (time_t) d->slot;
     strftime(hms, sizeof(hms), "%H%M%S", gmtime(&t));

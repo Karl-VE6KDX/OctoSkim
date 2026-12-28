@@ -656,7 +656,7 @@ static void free_band(struct rtty_band *b) {
 
 struct rtty_band *rtty_band_start(const char *band, double centre_mhz, int rate, rtty_spot_cb cb, void *user) {
     const int si = seg_index(band);
-    if (si < 0 || rate < 24000) return NULL;
+    if (si < 0 || rate < 12000) return NULL;
     double lo = segments[si].lo, hi = segments[si].hi;
     const double half = rate / 2e6 * 0.9;
     if (lo < centre_mhz - half) lo = centre_mhz - half;

@@ -894,7 +894,7 @@ static void *band_main(void *arg) {
 
 struct cw_band *cw_band_start(const char *band, double centre_mhz, int rate, cw_spot_cb cb, void *user) {
     double lo, hi;
-    if (!cw_band_segment(band, &lo, &hi) || rate < 24000) return NULL;
+    if (!cw_band_segment(band, &lo, &hi) || rate < 12000) return NULL;
     cw_model_init();
     struct cw_band *b = calloc(1, sizeof(*b));
     if (!b) return NULL;

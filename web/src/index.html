@@ -348,6 +348,7 @@
       <button type="button" data-sec="ants" data-mod="antennas">Antennas<small>Names, bands each one hears</small></button>
       <button type="button" data-sec="amp" data-mod="amp">Amplifier<small>Band data for the amp</small></button>
       <button type="button" data-sec="ag" data-mod="ag">Antenna Genius<small>4O3A antenna switch</small></button>
+      <button type="button" data-sec="kiwi" data-mod="kiwi">Web-888<small>Or a KiwiSDR: more bands</small></button>
       <button type="button" data-sec="look">Appearance<small>Start page, times</small></button>
       <button type="button" data-sec="access">Start-up and devices<small>Auto start, phones, password</small></button>
       <button type="button" data-sec="perf">Performance<small>Decoding depth, older PCs</small></button>
@@ -505,6 +506,18 @@
           &nbsp; Port B <select id="agB"><option value="">leave alone</option><option>ANT1</option><option>ANT2</option></select></div></div>
         <div class="row"><span></span><div class="hint">In the AG app's Flex settings each AG port is bound to a radio and one of its inputs (SO2R on a 6700 or 8600: port A = ANT1, port B = ANT2). OctoSkim uses the ports bound to this radio: it sets the band of its slices on that input, or, when they span several bands, an antenna that receives all of them. It never changes the TX antenna and leaves a port alone while it transmits. When a SmartSDR slice uses the same input, or OctoSkim stops, the port goes back to following the radio. Two radios on one AG: run an OctoSkim for each, each takes its own port. The ports setting is only for an AG without Flex binding.</div></div>
         <div id="agLive" class="aglive"></div>
+      </fieldset>
+
+      <fieldset data-sec="kiwi" data-mod="kiwi">
+        <legend>Web-888 / KiwiSDR</legend>
+        <div class="row"><label for="kiwi_host">Receiver address</label><input id="kiwi_host" placeholder="192.168.0.40" style="width:180px">
+          <div class="hint">The address you open its web page with. Port 8073 unless you add another (192.168.0.40:8074).</div></div>
+        <div class="row"><label for="kiwi_pass">User password</label><div class="pwrow"><input type="password" id="kiwi_pass" autocomplete="new-password" placeholder="none" style="width:180px"><button type="button" id="kiwiPassClear" class="hidden">Remove</button></div></div>
+        <div class="row"><label for="kiwi_only">Use it</label><select id="kiwi_only"><option value="0">Next to the Flex, for more bands</option><option value="1">On its own (no Flex)</option></select></div>
+        <div class="row"><span></span><label class="chk"><input type="checkbox" id="kiwi_cal"> Check the Flex's frequency against the Web-888 (its clock is GPS-corrected)</label></div>
+        <div class="row"><label>Bands and modes</label><div class="kmxwrap"><table class="kmx" id="kiwiMx"></table><div class="sub" id="kiwiCount"></div></div></div>
+        <div class="row"><span></span><div class="hint">Each receiver channel covers 12, 24 or 36 kHz (on the Web-888's admin page: Control > Receiver bandwidth; 36 kHz fits the most). OctoSkim puts as many modes of a band in one channel as fit and opens another channel for the rest. Next to the Flex, a mode the Flex already decodes on a band is left to the Flex. Leave a few of the 13 channels free if others listen on the web. On the admin page, Network > "Prevent multiple connections from the same IP address" must be No.</div></div>
+        <div id="kiwiLive" class="aglive"></div>
       </fieldset>
 
       <fieldset data-sec="look">

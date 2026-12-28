@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(octoskim VERSION 0.38.2 LANGUAGES C)
+project(octoskim VERSION 0.39.0 LANGUAGES C)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -209,7 +209,7 @@ add_custom_command(
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/web/apple-touch-icon.png ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
     COMMENT "Embedding web/apple-touch-icon.png")
 
-add_executable(octoskim src/main.c src/sha256.c src/session.c src/webapi.c src/ftxlog.c src/lf.c src/schedrun.c ${CMAKE_CURRENT_BINARY_DIR}/web_index.c ${CMAKE_CURRENT_BINARY_DIR}/web_help.c ${CMAKE_CURRENT_BINARY_DIR}/web_icon.c)
+add_executable(octoskim src/main.c src/sha256.c src/session.c src/kiwi.c src/webapi.c src/ftxlog.c src/lf.c src/schedrun.c ${CMAKE_CURRENT_BINARY_DIR}/web_index.c ${CMAKE_CURRENT_BINARY_DIR}/web_help.c ${CMAKE_CURRENT_BINARY_DIR}/web_icon.c)
 target_compile_options(octoskim PRIVATE -Wall -Wextra)
 target_link_libraries(octoskim PRIVATE octoskim_core)
 if(WIN32)

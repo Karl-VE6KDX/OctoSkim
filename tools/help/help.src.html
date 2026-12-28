@@ -356,6 +356,8 @@ sh install.sh</pre>
   <li><b>Radio clock</b>: how far the radio's clock is from the PC's. OctoSkim times the audio by the PC clock, so this is information only. "not used" means the radio's time stamps couldn't be used, which is fine.</li>
   <li><b>PC clock</b> (Linux): whether the PC's clock is synchronised. <b>Dropped by PC</b> (Linux): audio packets the PC itself dropped since it started; should stay at or near 0.</li>
 </ul>
+<h3>Web-888</h3>
+<p>With a Web-888 or KiwiSDR set up: each channel's band, what it decodes, its centre and width, how much of the IQ is arriving, its level and how often it reconnected. Below it, <b>Flex frequency</b> compares FT8 messages heard by both radios in the same slot: how many Hz high or low the Flex reads, in parts per billion (a 6700 on its standard oscillator is often a few hundred ppb off; a few Hz at 14 MHz).</p>
 <h3>Antenna Genius</h3>
 <p>Shown when Antenna Genius control is on: the link, and for each port who is in charge (OctoSkim, or the band source it follows), its band, RX and TX antennas, and why. See <a href="#ag">Antenna Genius</a>.</p>
 <h3>OctoSkim's slices</h3>
@@ -411,6 +413,17 @@ sh install.sh</pre>
   <tr><td>Ports not bound to a radio</td><td>Only for an Antenna Genius whose ports aren't bound to a Flex radio in its own app: which radio input (ANT1 or ANT2) feeds port A and port B.</td></tr>
 </table></div>
 <p>Under the settings the page shows what the Antenna Genius reports: the link, each port (what it is bound to, who is in charge, the bands OctoSkim skims there, and its band and RX/TX antennas right now), and every antenna with the bands it receives (RX) and transmits (TX) on. Bands OctoSkim skims are highlighted, and so are the antennas a port is using. Antennas and their bands are set up in the Antenna Genius's own app. Two ports can't feed the same radio input: if both point at one input, OctoSkim uses port A only.</p>
+
+<h3 id="set-kiwi">Web-888</h3>
+<div class="tscroll"><table>
+  <tr><th>Setting</th><th>What it does</th></tr>
+  <tr><td>Receiver address</td><td>The address you open the Web-888's (or KiwiSDR's) web page with, for example 192.168.0.40. Add <code>:port</code> if it isn't on 8073.</td></tr>
+  <tr><td>User password</td><td>Only if the receiver asks listeners for a password. Leave empty otherwise.</td></tr>
+  <tr><td>Use it</td><td><i>Next to the Flex</i>: the Web-888 adds bands and modes the Flex doesn't cover, and a mode the Flex already decodes on a band is left to the Flex. <i>On its own</i>: no Flex at all; OctoSkim skims only the Web-888.</td></tr>
+  <tr><td>Check the Flex's frequency</td><td>Next to the Flex, one Web-888 channel also decodes FT8 on a band the Flex has FT8 on, only to compare: the Web-888's clock is corrected from its GPS, so the same message heard by both shows how far off the Flex reads. The result is on the Status page. These decodes are not reported twice.</td></tr>
+  <tr><td>Bands and modes</td><td>Tick the modes per band: WSPR, FT8, FT4, and with those modules on, CW and RTTY.</td></tr>
+</table></div>
+<p>See <a href="#kiwi">Web-888 and KiwiSDR receivers</a> in section 12 for how channels are used.</p>
 
 <h3 id="set-slices">Bands and slices</h3>
 <div class="tscroll"><table>
@@ -533,6 +546,11 @@ sh install.sh</pre>
 <p><b>Which port is which</b> comes from the Antenna Genius app (Settings &gt; Flex): each port is bound to a radio and one of its inputs. In SO2R on a 6700 or 6600/8600, port A is ANT1 and port B is ANT2. A 6400 or 8400 has one receiver, so only its own port is used. Two radios on one Antenna Genius (for example two 6400s): run one OctoSkim for each radio; each uses only the port bound to its own radio, and the Antenna Genius never gives the same antenna to both.</p>
 <p><b>Giving the port back:</b> when a SmartSDR slice also uses that input, when OctoSkim stops or closes, or when you untick the setting, the port goes back to the band source it had before (usually following the radio). If the PC crashes, OctoSkim does this the next time it starts. The Status page has an Antenna Genius card, and Settings &gt; Antenna Genius a full page, that show each port, its band and antennas, and why OctoSkim did what it did.</p>
 <p>The Antenna Genius must be on the same network: OctoSkim doesn't use its remote (password) connection.</p>
+<h3 id="kiwi">Web-888 and KiwiSDR receivers</h3>
+<p>A Web-888 has 13 receiver channels (a KiwiSDR 4 or 8). OctoSkim opens one channel per band, or more where a band's modes don't fit in one, and takes IQ from each the way it takes an IQ stream from the Flex: WSPR, FT8, FT4, CW and RTTY are decoded by the same decoders, and spots go to the same places (WSPRnet, PSKReporter, the telnet port, the Spots page). WSPR spots from the Web-888 show as "Web-888 20m" on the Status page.</p>
+<p><b>Channel width.</b> Every channel covers 12, 24 or 36 kHz, set for all channels on the receiver's admin page (Control &gt; Receiver bandwidth; the receiver restarts). 12 kHz fits WSPR and FT4 on 40 m but not WSPR and FT8 together on 20 m, so those take two channels; 36 kHz fits all three on most bands. OctoSkim asks the receiver for its width when it starts and plans the channels for it.</p>
+<p><b>Leave channels free</b> if other people listen to your receiver on the web: OctoSkim's channels count against the 13. On the admin page, Network &gt; "Prevent multiple connections from the same IP address" must be No, or the receiver lets OctoSkim open only one channel. Connections from your own network aren't subject to the receiver's time limits.</p>
+<p><b>Timing.</b> OctoSkim times the Web-888's IQ by the PC clock, as it does the Flex's, so keep the PC clock synced for WSPR. The Web-888's GPS keeps its frequencies right: compare with the Flex on the Status page.</p>
 <h3>DAX channels</h3>
 <p>OctoSkim gives each slice the DAX channel of its letter (A = DAX 1 ... H = DAX 8). If you change a channel in SmartSDR, OctoSkim puts it back. You don't need the Windows DAX program for OctoSkim.</p>
 <h3>Clock</h3>
@@ -543,6 +561,7 @@ sh install.sh</pre>
   <tr><th>What you see</th><th>What to do</th></tr>
   <tr><td>"Cannot reach the radio"</td><td>Check the IP address in Settings (stop OctoSkim to see the radios found on the network). Check the radio is on and on the same network.</td></tr>
   <tr><td>"The radio ... has stopped answering"</td><td>The radio takes network connections but its control side sends nothing back, so SmartSDR and AetherSDR can't connect either. Power-cycle the radio; OctoSkim tries again every minute and connects by itself.</td></tr>
+  <tr><td>Web-888: "refused the password", "all channels in use", "one connection per computer"</td><td>Check the password under Settings &gt; Web-888; close some listeners or tick fewer bands; on the receiver's admin page set Network &gt; "Prevent multiple connections from the same IP address" to No. A channel that drops reconnects by itself (after 5 s, then 15 s, then every 30 to 60 s).</td></tr>
   <tr><td>"No SmartSDR station ... is connected"</td><td>SmartSDR isn't running, or the station name doesn't match. Start SmartSDR, empty the station box, or choose <i>OctoSkim runs the radio</i>.</td></tr>
   <tr><td>A band won't open / "out of receivers"</td><td>All the radio's slices or panadapters are in use, including your own. Close some in SmartSDR, or pick fewer bands.</td></tr>
   <tr id="t-audio"><td>Audio below 100%, Radio load "at its limit"</td><td>Untick CW skimmer bands or run fewer slices (each IQ stream costs the radio a lot). Tick <i>Slow panadapter and waterfall updates</i>, or choose <i>OctoSkim runs the radio</i>. In SmartSDR, lower the FPS and waterfall RATE on busy panadapters. If "Lost on the way" is high, check the network cable and switch.</td></tr>

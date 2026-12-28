@@ -155,7 +155,7 @@ async function pollStatus() {
   const ys = (state && state.yours) || [];
   const yoursCard = ys.length ? `<div class="card scard"><h4>${state.mflex === 1 ? "SmartSDR's slices" : "Your slices"}</h4><div class="sub" style="margin-bottom:6px">${state.mflex === 1 ? "On your SmartSDR station. OctoSkim is a separate station (multiFLEX) with letters of its own, and leaves these alone." : "OctoSkim sees these and leaves them alone."}</div>` +
     ys.map(y => `<div class="loadrow yourSl" style="opacity:.75"><span><b>${esc(y.letter)}</b></span><div>${(+y.mhz).toFixed(4)} MHz ${esc(y.mode)}${y.ant ? " · " + esc(y.ant) : ""}${y.dax ? " · DAX audio " + y.dax : ""}${y.tx ? " · TX" : ""}<div class="sub">${y.kept ? "kept for you" : "yours"}</div></div></div>`).join("") + `</div>` : "";
-  $("statusCards").innerHTML = radioCard + col(healthCard, pcCard, yoursCard) + col(gpsCard, timeCard) + col(spotsCard(), agCard(st.ag), ampCard()) + audioCard + iqCard;
+  $("statusCards").innerHTML = radioCard + col(healthCard, pcCard, yoursCard) + col(gpsCard, timeCard) + col(spotsCard(), agCard(st.ag), ampCard()) + audioCard + iqCard + kiwiCard(st.kiwi);
   const groups = Object.entries(r).filter(([k, v]) => v && typeof v === "object" && !Array.isArray(v));
   const brk = k => String(k).replace(/([_.])/g, "$1\u200b"); // lets long names wrap at _ and .
   $("statusRaw").innerHTML = groups.map(([g, o]) => `<div class="card scard raw"><h4>${esc(g)}</h4>${kvList(Object.entries(o).map(([k, v]) => [brk(k), esc(v)]))}</div>`).join("")
@@ -271,3 +271,77 @@ function agMapGuard(e) {
   other.value = other.value === "ANT1" ? "ANT2" : "ANT1";
 }
 ["agA", "agB"].forEach(id => { const el = $(id); if (el) el.addEventListener("change", agMapGuard); });
+
+// ---------- Web-888 / KiwiSDR (0.39.0) ----------
+const KBANDS = ["2200", "630", "160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"];
+const KMODES = [["W", "WSPR", "wspr"], ["8", "FT8", "ft8"], ["4", "FT4", "ft8"], ["C", "CW", "cw"], ["R", "RTTY", "rtty"]];
+const kiwiHas = (b, m) => !((m === "8" && ["2200", "630"].includes(b)) || (m === "4" && ["2200", "630", "160", "60"].includes(b)));
+let kiwiPassClear = false;
+function kiwiLoad() {
+  if (!$("kiwiMx")) return;
+  $("kiwi_host").value = cfg.kiwi_host || "";
+  $("kiwi_pass").value = ""; kiwiPassClear = false;
+  $("kiwi_pass").placeholder = cfg.kiwi_pass_set ? "set (type to change)" : "none";
+  $("kiwiPassClear").classList.toggle("hidden", !cfg.kiwi_pass_set);
+  $("kiwi_only").value = cfg.kiwi_only ? "1" : "0";
+  $("kiwi_cal").checked = !cfg.kiwi_nocal;
+  const on = {};
+  (cfg.kiwi_ch || "").split(",").filter(Boolean).forEach(t => { const [b0, m] = t.split(":"), b = b0.replace(/m$/i, ""); on[b] = (on[b] || "") + (m || "W").toUpperCase(); });
+  $("kiwiMx").innerHTML = `<tr><th></th>${KBANDS.map(b => `<th>${b}</th>`).join("")}</tr>` + KMODES.map(([m, name, mod]) =>
+    `<tr data-kmod="${mod}"><td class="l">${name}</td>${KBANDS.map(b => kiwiHas(b, m)
+      ? `<td><input type="checkbox" data-kb="${b}" data-km="${m}"${(on[b] || "").includes(m) ? " checked" : ""} aria-label="${name} ${b} m"></td>` : "<td></td>").join("")}</tr>`).join("");
+  $("kiwiMx").querySelectorAll("input").forEach(i => i.addEventListener("change", () => { kiwiCount(); markDirty(); }));
+  kiwiModRows();
+}
+// Rows of switched-off modules are hidden; their ticks are kept (the server leaves those modes out anyway).
+function kiwiModRows() {
+  if ($("kiwiMx")) $("kiwiMx").querySelectorAll("tr[data-kmod]").forEach(r => r.classList.toggle("hidden", !modOn(r.dataset.kmod)));
+  if ($("kiwiCount")) kiwiCount();
+}
+function kiwiChText() {
+  if (!$("kiwiMx")) return cfg.kiwi_ch || "";
+  const by = {};
+  $("kiwiMx").querySelectorAll("input:checked").forEach(i => { by[i.dataset.kb] = (by[i.dataset.kb] || "") + i.dataset.km; });
+  return KBANDS.filter(b => by[b]).map(b => b + ":" + by[b]).join(",");
+}
+function kiwiCount() {
+  const t = kiwiChText(), n = t ? t.split(",").length : 0;
+  $("kiwiCount").textContent = n ? `${n} band${n === 1 ? "" : "s"}: at least ${n} of the 13 channels (more where a band's modes don't fit one channel)` : "No bands ticked";
+}
+if ($("kiwiPassClear")) $("kiwiPassClear").addEventListener("click", () => { kiwiPassClear = true; $("kiwi_pass").value = ""; $("kiwi_pass").placeholder = "none (Save to remove)"; $("kiwiPassClear").classList.add("hidden"); markDirty(); });
+
+function kiwiRows(k) {
+  return (k.channels || []).map(c => {
+    const pct = c.rate && c.rate_measured > 0 ? c.rate_measured / c.rate * 100 : null;
+    const col = c.state !== "running" ? "var(--warn)" : pct == null ? "inherit" : pct >= 98 ? "var(--ok)" : pct >= 90 ? "var(--warn)" : "var(--bad)";
+    const st = c.state === "running" ? (pct == null ? "measuring..." : pct.toFixed(1) + "%") : esc(c.state);
+    const note = c.note || (c.left_out ? "doesn't fit this channel: " + c.left_out : "");
+    return `<tr><td><b>${esc(c.band)} m</b></td><td>${esc(c.modes || "–")}</td><td>${c.centre_mhz ? c.centre_mhz.toFixed(3) : "–"}</td><td>${c.rate ? c.rate / 1000 + " kHz" : "–"}</td>
+      <td style="color:${col}">${st}</td><td>${c.level_dbfs != null ? c.level_dbfs.toFixed(1) + " dBFS" : "–"}</td><td>${c.reconnects || 0}</td></tr>${note ? `<tr><td></td><td colspan="6" class="sub" style="color:var(--warn)">${esc(note)}</td></tr>` : ""}`;
+  }).join("");
+}
+function kiwiTable(k) {
+  return `<div class="tscroll"><table><thead><tr><th>Band</th><th>Modes</th><th>Centre MHz</th><th title="The receiver's channel width (Admin > Control > Receiver bandwidth)">Width</th><th title="IQ arriving against the channel's rate">IQ arriving</th><th title="Average power of the channel, dB below full scale">Level</th><th title="Times the channel had to connect again">Reconnects</th></tr></thead><tbody>${kiwiRows(k)}</tbody></table></div>`;
+}
+// The Flex's frequency against the GPS-corrected Web-888, from FT8 messages both decoded in the same slot.
+function kiwiFreqCheck(k) {
+  const f = k && k.freq_check;
+  if (!f) return "";
+  const hz = f.ppb * f.mhz / 1000, few = f.matches < 10;
+  const word = Math.abs(f.ppb) < 50 ? "agrees with the Web-888" : `reads ${Math.abs(hz).toFixed(1)} Hz ${f.ppb > 0 ? "high" : "low"} at ${f.mhz.toFixed(1)} MHz`;
+  return `<div class="sub" style="margin-top:8px"><b>Flex frequency:</b> ${word} (${f.ppb > 0 ? "+" : ""}${f.ppb} ppb, spread ${f.spread_ppb} ppb, ${f.matches} FT8 messages both heard${few ? "; more coming" : ""}). ` +
+    `Signals' frequencies from the Web-888 are right when its GPS is locked. To correct the Flex: SmartSDR Settings > Radio Setup > RX, frequency offset; this figure should then go to about 0.</div>`;
+}
+function kiwiCard(k) {
+  if (!k || !(k.channels || []).length) return "";
+  return `<div class="card scard" style="grid-column: 1 / -1"><h4>Web-888 at ${esc(k.host)}</h4>${kiwiTable(k)}${kiwiFreqCheck(k)}</div>`;
+}
+async function pollKiwiLive() {
+  const box = $("kiwiLive");
+  if (!box || box.closest("fieldset").classList.contains("hidden")) return;
+  let k;
+  try { k = (await (await fetch("/api/status")).json()).kiwi; } catch (e) { return; }
+  box.innerHTML = k && (k.channels || []).length ? `<h4 class="agh">Channels now</h4>${kiwiTable(k)}${kiwiFreqCheck(k)}`
+    : `<p class="hint">Enter the address, tick some bands and Save. The channels then show here once skimming runs.</p>`;
+  setTimeout(pollKiwiLive, 5000);
+}

@@ -63,6 +63,7 @@
 #include "vita49.h"
 #include "web_assets.h"
 #include "wsprnet.h"
+#include "kiwi.h"
 
 #include "app.h"
 
@@ -691,6 +692,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         jbuf_raw(&j, "{");
         jbuf_kv_str(&j, "version", OCTOSKIM_VERSION);
         ag_json(&j);
+        kiwi_json(&j);
         if (n_active_streams() > 0) jbuf_kv_num(&j, "radio_clock_offset_s", atomic_load(&g.radio_clock_off_us) / 1e6, 3);
         {
             int worst = -1, mins = 0;
@@ -750,9 +752,9 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             jbuf_kv_bool(&j, "tx", tx);
             jbuf_kv_num(&j, "dial_mhz", (double) atomic_load(&c->dial_hz) / 1e6, 6);
             jbuf_kv_str(&j, "mode", c->aprs == 2 ? "APRS HF" : c->aprs ? "APRS" : c->ftx_mode == 8 ? "FT8" : c->ftx_mode == 4 ? "FT4" : "WSPR");
-            if (c->iq_idx >= 0) {
-                char src[16];
-                snprintf(src, sizeof(src), "IQ %sm", iqp[c->iq_idx].band);
+            if (c->iq_idx >= 0 || c->kiwi) {
+                char src[24];
+                snprintf(src, sizeof(src), "%s %sm", c->kiwi ? "Web-888" : "IQ", c->kiwi ? c->iq_band : iqp[c->iq_idx].band);
                 jbuf_kv_str(&j, "src", src);
             }
             jbuf_kv_int(&j, "packets", (long long) c->packets);
@@ -908,7 +910,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
     if (post && !strcmp(req->path, "/api/config")) {
         static const char *keys[] = {"host",   "station",       "slices", "first_dax", "gain",
                                      "decoders", "wspr_threads", "call",        "grid",   "upload",    "manage_slices",
-                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "modules", "setup_done"};
+                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "modules", "setup_done"};
         pthread_mutex_lock(&g.cfg_lock);
         struct config c = g.cfg;
         pthread_mutex_unlock(&g.cfg_lock);
@@ -936,7 +938,8 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             return;
         }
         // CW streams or APRS alone are fine; so is nothing yet while finishing the first-start setup
-        if (c.manage_slices && c.nfreqs == 0 && !c.cw_bands[0] && !c.aprs && c.aprs_hf <= 0 && g.cfg.setup_done) {
+        if (c.manage_slices && c.nfreqs == 0 && !c.cw_bands[0] && !c.aprs && c.aprs_hf <= 0 && g.cfg.setup_done &&
+            !(c.kiwi_host[0] && c.kiwi_ch[0])) {
             respond_text(resp, 400, "application/json", "{\"ok\":false,\"error\":\"Pick at least one band\"}");
             return;
         }

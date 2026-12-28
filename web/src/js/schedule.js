@@ -697,6 +697,7 @@ function showSec(sec) {
   document.querySelectorAll("#form fieldset[data-sec]").forEach(f => f.classList.toggle("hidden", f.dataset.sec !== sec));
   document.querySelectorAll("#setNav [data-sec]").forEach(b => b.classList.toggle("on", b.dataset.sec === sec));
   if (sec === "ag") pollAgLive();
+  if (sec === "kiwi") pollKiwiLive();
   // A new section starts at its top: one left scrolled half-way down a long section hid its first settings under the header
   const f = document.querySelector(`#form fieldset[data-sec="${sec}"]`), hdr = document.getElementById("topbar");
   if (f && f.getBoundingClientRect().top < (hdr ? hdr.getBoundingClientRect().bottom : 0)) window.scrollTo(0, Math.max(0, window.scrollY + f.getBoundingClientRect().top - (hdr ? hdr.offsetHeight : 0) - 12));
@@ -788,8 +789,10 @@ async function saveSettings(opt) {
     igate_call: $("igate_call").value.trim().toUpperCase(), igate_server: $("igate_server").value.trim() || "rotate.aprs2.net:14580",
     igate_beacon: $("igate_beacon").checked ? 1 : 0, igate_comment: $("igate_comment").value.trim(), position: $("position").value.trim(),
     ag: $("ag").checked ? 1 : 0, ag_host: $("ag_host").value.trim(), ag_map: [["A", $("agA").value], ["B", $("agB").value]].filter(([, v]) => v).map(([p, v]) => p + "=" + v).join(","),
-    ant_info: antInfoFromForm()
+    ant_info: antInfoFromForm(),
+    kiwi_host: $("kiwi_host").value.trim(), kiwi_ch: kiwiChText(), kiwi_only: $("kiwi_only").value, kiwi_nocal: $("kiwi_cal").checked ? 0 : 1
   });
+  if ($("kiwi_pass").value || kiwiPassClear) p.set("kiwi_pass", $("kiwi_pass").value);
   if (lock) ["freqs", "ants", "cw_bands", "iq_rate", "lf630", "lf2200", "extra"].forEach(k => p.delete(k));
   const r = await post("/api/config", p.toString());
   $("saveMsg").textContent = r.ok ? (r.warning || (r.applied === "live" ? "Saved and applied. Nothing had to restart."
