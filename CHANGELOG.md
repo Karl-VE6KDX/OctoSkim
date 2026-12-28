@@ -4,6 +4,12 @@ The version is set once, in `CMakeLists.txt` (`project(octoskim VERSION x.y.z ..
 web page header, in WSPRnet's User-Agent (`OctoSkim-x.y.z`; the spot list's Version column gets `OctoSkim` + the middle number, e.g. `OctoSkim32`) and in the .deb package name. `octoskim --version` prints it.
 Bump the last number for fixes and the middle one for new features.
 
+## 0.39.1 (not released yet)
+
+- Help: all 20 screenshots retaken on 0.39.0 (simulated FLEX-6700 next to a simulated Web-888), plus three new ones: Settings > Web-888, the Status page's Web-888 card and the Console on a Web-888 channel.
+- Help: the Console-on-an-FT8-slice picture now shows. The help builder skipped image names with a digit in them (`console_ft8`).
+- tools/kiwisim: `--ft8-dir` and `--wspr-dir` play your own FT8 and WSPR recordings, and `--demo` adds several CW stations.
+
 ## 0.39.0 (2026-12-28): Web-888 and KiwiSDR receivers
 
 - **Web-888 / KiwiSDR as an extra receiver** (new module, Settings > Modules, then Settings > Web-888). OctoSkim takes IQ from up to 13 receiver channels over the receiver's own network protocol and decodes WSPR, FT8, FT4, CW and RTTY from them with the same decoders as the Flex. Spots and uploads are the station's own (WSPRnet, PSKReporter, telnet, Spots page). Use it **next to the Flex** for more bands, or for the same bands to compare antennas and receivers (WSPRnet and PSKReporter get one report per station; a tick box leaves the Flex's bands to the Flex instead), or **on its own**, with no Flex at all.

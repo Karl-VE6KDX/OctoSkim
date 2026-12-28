@@ -18,6 +18,6 @@ def img(m):
     w = " style=\"width:390px;max-width:100%\"" if name == "iphone" else ""
     return f'<figure><img src="{uri}" alt="{cap}"{w}><figcaption>{cap}</figcaption></figure>'
 
-out = re.sub(r"\{\{IMG:([a-z_]+)\|([^}]*)\}\}", img, src).replace("{{VERSION}}", ver)
+out = re.sub(r"\{\{IMG:([a-z0-9_]+)\|([^}]*)\}\}", img, src).replace("{{VERSION}}", ver)
 open(os.path.join(root, "web/help.html"), "w", encoding="utf-8").write(out)
 print(f"web/help.html: {len(out) // 1024} KB, version {ver}")
