@@ -340,7 +340,8 @@ function renderCards() {
   const who = d => d ? ` <span class="who">${esc(d.call)}</span>` : "";
   $("cards").innerHTML = wsprSlices.slice().sort((a, b) => a.dial_mhz - b.dial_mhz).map(s => { // lowest band first
     const band = bandOf(s.dial_mhz);
-    const hour = decodes.filter(d => d.band === band && d.slot >= now - 3600);
+    // this receiver's own decodes: a band can have two (side by side, or the Flex and a Web-888)
+    const hour = decodes.filter(d => d.band === band && (!d.slice || d.slice === s.letter) && d.slot >= now - 3600);
     const calls = new Set(hour.map(d => d.call)).size;
     const best = pick(hour, d => d.snr, (x, y) => x > y);
     const worst = pick(hour, d => d.snr, (x, y) => x < y);

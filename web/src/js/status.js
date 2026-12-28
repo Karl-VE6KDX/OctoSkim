@@ -285,6 +285,7 @@ function kiwiLoad() {
   $("kiwiPassClear").classList.toggle("hidden", !cfg.kiwi_pass_set);
   $("kiwi_only").value = cfg.kiwi_only ? "1" : "0";
   $("kiwi_cal").checked = !cfg.kiwi_nocal;
+  $("kiwi_skip").checked = !!cfg.kiwi_skip;
   const on = {};
   (cfg.kiwi_ch || "").split(",").filter(Boolean).forEach(t => { const [b0, m] = t.split(":"), b = b0.replace(/m$/i, ""); on[b] = (on[b] || "") + (m || "W").toUpperCase(); });
   $("kiwiMx").innerHTML = `<tr><th></th>${KBANDS.map(b => `<th>${b}</th>`).join("")}</tr>` + KMODES.map(([m, name, mod]) =>

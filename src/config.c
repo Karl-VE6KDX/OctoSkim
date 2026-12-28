@@ -386,6 +386,7 @@ int config_set(struct config *c, const char *key, const char *v) {
         return snprintf(c->kiwi_pass, sizeof(c->kiwi_pass), "%s", v), 0;
     }
     if (!strcmp(key, "kiwi_only")) return c->kiwi_only = parse_bool(v), 0;
+    if (!strcmp(key, "kiwi_skip")) return c->kiwi_skip = parse_bool(v), 0;
     if (!strcmp(key, "kiwi_nocal")) return c->kiwi_nocal = parse_bool(v), 0;
     if (!strcmp(key, "kiwi_ch")) {
         if (strlen(v) >= sizeof(c->kiwi_ch)) return -1;
@@ -778,7 +779,7 @@ int config_save(const struct config *c, const char *path) {
             c->position);
     fprintf(f, "ag=%d\nag_host=%s\nag_map=%s\n", c->ag, c->ag_host, c->ag_map);
     fprintf(f, "ant_info=%s\n", c->ant_info);
-    fprintf(f, "kiwi_host=%s\nkiwi_pass=%s\nkiwi_ch=%s\nkiwi_only=%d\nkiwi_nocal=%d\n", c->kiwi_host, c->kiwi_pass, c->kiwi_ch, c->kiwi_only, c->kiwi_nocal);
+    fprintf(f, "kiwi_host=%s\nkiwi_pass=%s\nkiwi_ch=%s\nkiwi_only=%d\nkiwi_nocal=%d\nkiwi_skip=%d\n", c->kiwi_host, c->kiwi_pass, c->kiwi_ch, c->kiwi_only, c->kiwi_nocal, c->kiwi_skip);
     fprintf(f, "wspr_deep=%d\nwspr60=%s\nlf630=%s\nlf2200=%s\n", c->wspr_deep, c->wspr60, c->lf630, c->lf2200);
     fprintf(f, "ftx=%d\nftx_depth=%d\n", c->ftx, c->ftx_depth);
     fprintf(f, "psk=%d\ntelnet_port=%d\nwsjtx_udp=%s\n", c->psk, c->telnet_port, c->wsjtx_udp);
@@ -857,6 +858,7 @@ int config_to_json(const struct config *c, char *out, size_t len) {
     jbuf_kv_str(&j, "kiwi_ch", c->kiwi_ch);
     jbuf_kv_bool(&j, "kiwi_only", c->kiwi_only);
     jbuf_kv_bool(&j, "kiwi_nocal", c->kiwi_nocal);
+    jbuf_kv_bool(&j, "kiwi_skip", c->kiwi_skip);
     jbuf_kv_bool(&j, "scp", c->scp);
     jbuf_kv_str(&j, "adif_path", c->adif_path);
     jbuf_kv_str(&j, "lotw_path", c->lotw_path);

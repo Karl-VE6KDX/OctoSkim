@@ -2042,7 +2042,9 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
         struct kiwi_plan *k = &p[j];
         k->w = k->w && m_w, k->f8 = k->f8 && m_ft, k->f4 = k->f4 && m_ft, k->cw = k->cw && m_cw, k->rtty = k->rtty && m_rt;
         char skipped[48] = "";
-        if (with_flex) {
+        // Both by default (VE6KDX 28-Dec: to see which antenna and receiver does better; WSPRnet and PSKReporter
+        // get one report per station). Ticked "leave to the Flex": the Flex's modes are skipped here.
+        if (with_flex && cfg->kiwi_skip) {
             for (int i = 0; i < n; ++i) {
                 const struct channel *c = &g.ch[i];
                 if (c->aprs || c->kiwi) continue;
@@ -2091,6 +2093,8 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
         for (int q = 0; q < niq; ++q)
             if (iqp[q].f8 && iqp[q].f8mhz > cbmhz) cbmhz = iqp[q].f8mhz, cb = iqp[q].band;
         int merged = -1;
+        for (int j = 0; cb && j < ns && merged < 0; ++j) // a Web-888 channel with FT8 on that band already does it
+            if (!strcmp(sp[j].band, cb) && sp[j].f8) merged = j;
         for (int j = 0; cb && j < ns && merged < 0; ++j) { // ride along on a channel of that band with no FT8/FT4 of its own
             if (strcmp(sp[j].band, cb) || sp[j].f8 || sp[j].f4) continue;
             struct kiwi_plan t = sp[j];
@@ -2120,7 +2124,7 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
             wc->slice_idx = -1;
             wc->iq_idx = -1;
             wc->kiwi = true;
-            snprintf(wc->iq_ant, sizeof(wc->iq_ant), "888");
+            snprintf(wc->iq_ant, sizeof(wc->iq_ant), "Web-888");
             snprintf(wc->iq_band, sizeof(wc->iq_band), "%s", k->band);
             atomic_init(&wc->dial_hz, llround(k->wmhz * 1e6));
             atomic_init(&wc->dial_changed_at, 0);

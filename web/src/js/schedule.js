@@ -790,7 +790,7 @@ async function saveSettings(opt) {
     igate_beacon: $("igate_beacon").checked ? 1 : 0, igate_comment: $("igate_comment").value.trim(), position: $("position").value.trim(),
     ag: $("ag").checked ? 1 : 0, ag_host: $("ag_host").value.trim(), ag_map: [["A", $("agA").value], ["B", $("agB").value]].filter(([, v]) => v).map(([p, v]) => p + "=" + v).join(","),
     ant_info: antInfoFromForm(),
-    kiwi_host: $("kiwi_host").value.trim(), kiwi_ch: kiwiChText(), kiwi_only: $("kiwi_only").value, kiwi_nocal: $("kiwi_cal").checked ? 0 : 1
+    kiwi_host: $("kiwi_host").value.trim(), kiwi_ch: kiwiChText(), kiwi_only: $("kiwi_only").value, kiwi_nocal: $("kiwi_cal").checked ? 0 : 1, kiwi_skip: $("kiwi_skip").checked ? 1 : 0
   });
   if ($("kiwi_pass").value || kiwiPassClear) p.set("kiwi_pass", $("kiwi_pass").value);
   if (lock) ["freqs", "ants", "cw_bands", "iq_rate", "lf630", "lf2200", "extra"].forEach(k => p.delete(k));
