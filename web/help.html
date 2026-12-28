@@ -419,7 +419,8 @@ sh install.sh</pre>
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Receiver address</td><td>The address you open the Web-888's (or KiwiSDR's) web page with, for example 192.168.0.40. Add <code>:port</code> if it isn't on 8073.</td></tr>
   <tr><td>User password</td><td>Only if the receiver asks listeners for a password. Leave empty otherwise.</td></tr>
-  <tr><td>Use it</td><td><i>Next to the Flex</i>: the Web-888 adds bands and modes the Flex doesn't cover, and a mode the Flex already decodes on a band is left to the Flex. <i>On its own</i>: no Flex at all; OctoSkim skims only the Web-888.</td></tr>
+  <tr><td>Use it</td><td><i>Next to the Flex</i>: the Web-888 adds bands and modes. A band both have is skimmed on both, so you can compare them; WSPRnet and PSKReporter get one report per station. <i>On its own</i>: no Flex at all; OctoSkim skims only the Web-888.</td></tr>
+  <tr><td>Leave modes the Flex already skims to the Flex</td><td>Ticked, the Web-888 skips a mode the Flex already decodes on that band, which saves channels. Unticked (the default), both skim it: the WSPR page then has a card for each, and the Antenna comparison card compares them station by station.</td></tr>
   <tr><td>Check the Flex's frequency</td><td>Next to the Flex, one Web-888 channel also decodes FT8 on a band the Flex has FT8 on, only to compare: the Web-888's clock is corrected from its GPS, so the same message heard by both shows how far off the Flex reads. The result is on the Status page. These decodes are not reported twice.</td></tr>
   <tr><td>Bands and modes</td><td>Tick the modes per band: WSPR, FT8, FT4, and with those modules on, CW and RTTY.</td></tr>
 </table></div>
