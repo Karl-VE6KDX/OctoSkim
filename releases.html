@@ -34,7 +34,15 @@
 <b>Octo<span>Skim</span></b></a><nav><a href="index.html">Home</a><a href="download.html">Download</a><a href="guide.html">User Guide</a><a href="releases.html" class=on>Release Notes</a><a href="support.html">Support</a><a href="about.html">About</a></nav></div></header>
 <main class="wrap">
 <h1>Release notes</h1><p class="lead">What changed in each version. Downloads are on
-<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.39.0 (2026-12-28): Web-888 and KiwiSDR receivers</h2>
+<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.39.1 (not released yet)</h2>
+<ul><li>
+Help: all 20 screenshots retaken on 0.39.0 (simulated FLEX-6700 next to a simulated Web-888), plus three new ones: Settings &gt; Web-888, the Status page&#x27;s Web-888 card and the Console on a Web-888 channel.
+</li><li>
+Help: the Console-on-an-FT8-slice picture now shows. The help builder skipped image names with a digit in them (<code>console_ft8</code>).
+</li><li>
+tools/kiwisim: <code>--ft8-dir</code> and <code>--wspr-dir</code> play your own FT8 and WSPR recordings, and <code>--demo</code> adds several CW stations.
+</li></ul>
+<h2>0.39.0 (2026-12-28): Web-888 and KiwiSDR receivers</h2>
 <ul><li>
 <b>Web-888 / KiwiSDR as an extra receiver</b> (new module, Settings &gt; Modules, then Settings &gt; Web-888). OctoSkim takes IQ from up to 13 receiver channels over the receiver&#x27;s own network protocol and decodes WSPR, FT8, FT4, CW and RTTY from them with the same decoders as the Flex. Spots and uploads are the station&#x27;s own (WSPRnet, PSKReporter, telnet, Spots page). Use it <b>next to the Flex</b> for more bands, or for the same bands to compare antennas and receivers (WSPRnet and PSKReporter get one report per station; a tick box leaves the Flex&#x27;s bands to the Flex instead), or <b>on its own</b>, with no Flex at all.
 </li><li>
