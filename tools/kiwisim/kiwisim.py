@@ -22,6 +22,9 @@ ap.add_argument("--password", default="")
 ap.add_argument("--channels", type=int, default=13)
 ap.add_argument("--drop-after", type=float, default=0, help="close each connection after this many seconds (reconnect test)")
 ap.add_argument("--wspr-db", type=float, default=-12, help="WSPR SNR in 2500 Hz")
+ap.add_argument("--ft8-dir", default="", help="play these 15 s FT8 recordings (12 kHz WAV) instead of tests/data/ft8")
+ap.add_argument("--wspr-dir", default="", help="play these 2-minute WSPR slot recordings (12 kHz WAV, 1400-1600 Hz) instead of one made-up station (12 kHz IQ only)")
+ap.add_argument("--demo", action="store_true", help="several CW stations instead of one (for screenshots)")
 args = ap.parse_args()
 RATE = args.rate
 
@@ -66,13 +69,27 @@ WSYM = np.array(wspr_symbols("K1ABC", "FN42", 37))
 # ---- FT8: the test recordings, made analytic (12 kHz) ----
 FT8WAV = []
 here = os.path.dirname(os.path.abspath(__file__))
-for p in sorted(glob.glob(os.path.join(here, "..", "..", "tests", "data", "ft8", "*.wav"))):
+for p in sorted(glob.glob(os.path.join(args.ft8_dir, "*.wav") if args.ft8_dir else os.path.join(here, "..", "..", "tests", "data", "ft8", "*.wav"))):
     with wave.open(p) as w:
         a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
     n = 15 * 12000
     a = np.pad(a[:n], (0, max(0, n - len(a))))
     s = np.fft.fft(a); s[n // 2 + 1:] = 0; s[1:n // 2] *= 2
     FT8WAV.append(np.fft.ifft(s))
+
+# Real WSPR slots (--wspr-dir), analytic at 12 kHz: audio 1500 Hz = the WSPR band centre
+WSPRWAV = []
+for p in sorted(glob.glob(os.path.join(args.wspr_dir, "*.wav"))) if args.wspr_dir else []:
+    with wave.open(p) as w:
+        a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+    n = 120 * 12000
+    a = np.pad(a[:n], (0, max(0, n - len(a))))  # a WSJT-X slot recording starts at the even minute
+    s = np.fft.fft(a); s[n // 2 + 1:] = 0; s[1:n // 2] *= 2
+    WSPRWAV.append(np.fft.ifft(s))
+
+# --demo: several CW stations at different speeds (call, offset as a fraction of the rate, WPM, level)
+CWDEMO = [("CQ TEST K3LR K3LR TEST", -0.30, 28, 20), ("CQ CQ DE VE7CC VE7CC K", -0.27, 22, 8), ("TEST N6RO N6RO", -0.24, 32, 12),
+          ("CQ JA3YBK JA3YBK", -0.33, 25, 4), ("CQ SKCC K5ZD K5ZD", -0.21, 18, 6)]
 
 def ft8_iq(rate, shift_hz):
     """15 s of FT8 at `rate`, `shift_hz` from the centre (the dial is at shift_hz)."""
@@ -100,6 +117,7 @@ def keying(msg):
     return np.array(k + [0] * 14)
 CWKEY = keying("CQ TEST W1AW W1AW CQ TEST W1AW W1AW")
 DOT = 1.2 / 25
+CWS = [(keying(m + " " + m), o, 1.2 / w, a) for m, o, w, a in CWDEMO] if args.demo else [(CWKEY, -0.30, DOT, 20)]
 
 busy = [0]
 lock = threading.Lock()
@@ -163,7 +181,7 @@ def client(c, addr, num):
     seq, n0, FR = 0, 0, 512
     t_conn = time.time()
     rng = np.random.default_rng(num)
-    ft8 = None; ph_w = 0.0; ph_cw = 0.0
+    ft8 = None; ph_w = 0.0; ph_cw = [0.0] * len(CWS)
     try:
         while not state["quit"]:
             if state["freq"] is None: time.sleep(0.05); continue
@@ -173,7 +191,7 @@ def client(c, addr, num):
                 band = min(WSPR, key=lambda b: abs(WSPR[b] - centre))
                 w_off = (WSPR[band] - centre) * 1e6 + 1500.0
                 f8 = min(FT8, key=lambda d: abs(d - centre)); f8_off = (f8 - centre) * 1e6
-                ft8 = ft8_iq(RATE, f8_off) if abs(f8_off) + 3000 < RATE * 0.47 else []
+                ft8 = ft8_iq(RATE, f8_off) if f8_off > -RATE * 0.47 and f8_off + 3000 < RATE * 0.47 else []
                 cw_off = -0.30 * RATE
                 noise = 10 ** (-60 / 20)  # about -60 dBFS
                 w_amp = noise * np.sqrt(2 * 2500 / RATE * 10 ** (args.wspr_db / 10)) if abs(w_off) < RATE * 0.47 else 0
@@ -183,7 +201,10 @@ def client(c, addr, num):
             if d > 0: time.sleep(d)
             t = t0 + (n0 + np.arange(FR)) / RATE
             x = (rng.normal(0, noise, FR) + 1j * rng.normal(0, noise, FR))
-            if w_amp:
+            if w_amp and WSPRWAV and RATE == 12000:
+                k = (int(t[0] // 120) + num) % len(WSPRWAV); i0 = (np.mod(t, 120.0) * 12000).astype(int) % (120 * 12000)
+                x = x + WSPRWAV[k][i0] * np.exp(2j * np.pi * (w_off - 1500.0) * t) * noise * 25
+            elif w_amp:
                 ts = np.mod(t, 120.0) - 1.0
                 on = (ts >= 0) & (ts < 162 * 8192 / 12000)
                 sym = np.clip((ts * 12000 / 8192).astype(int), 0, 161)
@@ -194,9 +215,10 @@ def client(c, addr, num):
                 i15 = np.mod(t, 15.0); k = (np.floor(t / 15.0).astype(int)) % len(ft8)
                 idx = np.clip((i15 * RATE).astype(int), 0, 15 * RATE - 1)
                 x = x + np.array([ft8[k[j]][idx[j]] for j in range(FR)]) * noise * 30
-            el = (np.mod(t, len(CWKEY) * DOT) / DOT).astype(int)
-            ph = ph_cw + 2 * np.pi * cw_off * np.arange(1, FR + 1) / RATE; ph_cw = ph[-1] % (2 * np.pi)
-            x = x + CWKEY[el] * noise * 20 * np.exp(1j * ph)
+            for ci, (key, off, dot, lvl) in enumerate(CWS):
+                el = (np.mod(t, len(key) * dot) / dot).astype(int)
+                ph = ph_cw[ci] + 2 * np.pi * off * RATE * np.arange(1, FR + 1) / RATE; ph_cw[ci] = ph[-1] % (2 * np.pi)
+                x = x + key[el] * noise * lvl * np.exp(1j * ph)
             n0 += FR
             q = np.empty(2 * FR); q[0::2] = x.real; q[1::2] = x.imag
             q = np.clip(np.round(q * 32767), -32768, 32767).astype("<i2" if state["le"] else ">i2")
