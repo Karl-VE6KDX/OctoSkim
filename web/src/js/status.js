@@ -307,7 +307,7 @@ function kiwiChText() {
 }
 function kiwiCount() {
   const t = kiwiChText(), n = t ? t.split(",").length : 0;
-  $("kiwiCount").textContent = n ? `${n} band${n === 1 ? "" : "s"}: at least ${n} of the 13 channels (more where a band's modes don't fit one channel)` : "No bands ticked";
+  $("kiwiCount").textContent = n ? `${n} band${n === 1 ? "" : "s"}: at least ${n} of the 12 channels (more where a band's modes don't fit one channel)` : "No bands ticked";
 }
 if ($("kiwiPassClear")) $("kiwiPassClear").addEventListener("click", () => { kiwiPassClear = true; $("kiwi_pass").value = ""; $("kiwi_pass").placeholder = "none (Save to remove)"; $("kiwiPassClear").classList.add("hidden"); markDirty(); });
 

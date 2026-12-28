@@ -15,7 +15,7 @@
 
 #include "json.h"
 
-#define KIWI_MAX 13 ///< the Web-888 has 13 receiver channels (a KiwiSDR 4 or 8)
+#define KIWI_MAX 13 ///< most channels OctoSkim opens (a Web-888 has 12, a KiwiSDR 4 or 8; a full receiver answers too_busy)
 #define KIWI_PORT 8073
 
 struct channel;
