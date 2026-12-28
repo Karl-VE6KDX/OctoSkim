@@ -34,7 +34,29 @@
 <b>Octo<span>Skim</span></b></a><nav><a href="index.html">Home</a><a href="download.html">Download</a><a href="guide.html">User Guide</a><a href="releases.html" class=on>Release Notes</a><a href="support.html">Support</a><a href="about.html">About</a></nav></div></header>
 <main class="wrap">
 <h1>Release notes</h1><p class="lead">What changed in each version. Downloads are on
-<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.38.2 (2026-12-28): plan switches keep the radio connection</h2>
+<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.39.0 (2026-12-28): Web-888 and KiwiSDR receivers</h2>
+<ul><li>
+<b>Web-888 / KiwiSDR as an extra receiver</b> (new module, Settings &gt; Modules, then Settings &gt; Web-888). OctoSkim takes IQ from up to 13 receiver channels over the receiver&#x27;s own network protocol and decodes WSPR, FT8, FT4, CW and RTTY from them with the same decoders as the Flex. Spots and uploads are the station&#x27;s own (WSPRnet, PSKReporter, telnet, Spots page). Use it <b>next to the Flex</b> for more bands, or for the same bands to compare antennas and receivers (WSPRnet and PSKReporter get one report per station; a tick box leaves the Flex&#x27;s bands to the Flex instead), or <b>on its own</b>, with no Flex at all.
+</li><li>
+Channels are planned for the receiver&#x27;s channel width (12, 24 or 36 kHz, read from the receiver): as many modes of a band as fit share one channel, the rest get another. CW and RTTY ride along where the channel reaches their segment.
+</li><li>
+A channel that drops reconnects by itself; a wrong password, a full receiver and the receiver&#x27;s one-connection-per-address setting are named in the Status card.
+</li><li>
+<b>Flex frequency check</b>: next to the Flex, one Web-888 channel also decodes FT8 on a band the Flex has FT8 on, only to compare. The Web-888&#x27;s clock is corrected from its GPS, so the same message heard by both shows how far off the Flex reads (Hz and parts per billion) on the Status page. The duplicate decodes are not reported.
+</li><li>
+<b>Every page shows the Web-888</b>: its own cards on the WSPR and FT8/FT4 pages, its bands named on the CW and RTTY pages, its channels with live waterfalls on the Console, and a Web-888 tag on its decodes.
+</li><li>
+Spots module off: no more &quot;NEW ONE&quot; alerts. With the log unloaded, every station counted as new.
+</li><li>
+WSPR page: each receiver&#x27;s card counts only its own decodes (two receivers on one band showed the same figures). The Antenna comparison card moved here from the Schedule page, under the band cards, and shows as soon as a band runs on two receivers.
+</li><li>
+Status page: a Web-888 card (band, modes, centre, width, IQ arriving, level, reconnects) and the frequency check. Up to 25 receivers in all (Flex slices, IQ streams and Web-888 channels).
+</li><li>
+The CW, RTTY and FT8/FT4 decoders now also work on 12 kHz IQ (they needed 24 kHz).
+</li><li>
+tools/kiwisim: a Web-888/KiwiSDR simulator for testing (WSPR, FT8 and CW test signals).
+</li></ul>
+<h2>0.38.2 (2026-12-28): plan switches keep the radio connection</h2>
 <ul><li>
 <b>Plan switches and Save no longer hang up on the radio.</b> When the schedule switched to a plan with a different number of slices or IQ streams (sunset, sunrise), or after Save, OctoSkim closed its connections to the radio and dialled straight back in. On VE6KDX&#x27;s 6700 that left the radio&#x27;s control side stuck at sunset: it took new connections but never answered them, and SmartSDR and AetherSDR couldn&#x27;t connect either until the radio was power-cycled. OctoSkim now keeps both connections open, closes its slices, panadapters and streams on them, and sets up the new plan on the same connections.
 </li><li>
@@ -1099,7 +1121,7 @@ WSPRnet upload; one log line per decode; fix for decodes with an unresolved (has
 Headless SmartSDR API client: DAX audio from every slice of one station, wsprd decoder, spots on the panadapter.
 </li></ul></div>
 </main>
-<footer><div class="wrap">OctoSkim 0.38.2 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
+<footer><div class="wrap">OctoSkim 0.39.0 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
 <a href="https://github.com/Karl-VE6KDX/OctoSkim/blob/main/LICENSE">GNU GPL v3</a> · <a href="https://github.com/Karl-VE6KDX/OctoSkim">Source on GitHub</a><br>
 OctoSkim is not affiliated with or endorsed by FlexRadio. FlexRadio, SmartSDR and FLEX-6000/8000 are trademarks of their owners.</div></footer>
 </body></html>
