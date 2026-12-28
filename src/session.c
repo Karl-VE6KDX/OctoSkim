@@ -42,6 +42,7 @@
 #include "radio_status.h"
 #include "discovery.h"
 #include "ag.h"
+#include "kiwi.h"
 #include "resample.h"
 #include "wf.h"
 #include "logring.h"
@@ -2018,7 +2019,220 @@ static bool link_reusable(void) {
     pthread_mutex_unlock(&g.cfg_lock);
     const struct config *rc = &g.run_cfg;
     return !strcmp(nx.host, rc->host) && nx.standalone == rc->standalone && nx.manage_slices == rc->manage_slices &&
-           nx.multiflex == rc->multiflex && nx.udp_port == rc->udp_port && nx.manage_slices && !g.share_bound;
+           nx.multiflex == rc->multiflex && nx.udp_port == rc->udp_port && nx.manage_slices && !g.share_bound && !nx.kiwi_only;
+}
+
+// ---- Web-888 / KiwiSDR channels (0.39.0) ----
+static struct kiwi_plan kplan[KIWI_MAX];
+static struct channel *kwch[KIWI_MAX];
+static int nkplan;
+
+/// Plans the Web-888 channels and gives each WSPR one a channel in g.ch from index n. With the Flex running too, a
+/// mode the Flex already decodes on that band is left to the Flex (a channel with nothing left is not opened).
+/// Returns the new channel count.
+static int add_kiwi_channels(int n, int niq, bool with_flex) {
+    const struct config *cfg = &g.run_cfg;
+    nkplan = 0;
+    if (!cfg->kiwi_host[0]) return n;
+    struct kiwi_plan p[KIWI_MAX];
+    const int np = kiwi_parse(cfg->kiwi_ch, config_wspr60(cfg), p, KIWI_MAX);
+    const bool m_w = config_module_on(cfg, "wspr"), m_ft = config_module_on(cfg, "ft8");
+    const bool m_cw = cfg->cw_decode, m_rt = cfg->rtty;
+    for (int j = 0; j < np; ++j) {
+        struct kiwi_plan *k = &p[j];
+        k->w = k->w && m_w, k->f8 = k->f8 && m_ft, k->f4 = k->f4 && m_ft, k->cw = k->cw && m_cw, k->rtty = k->rtty && m_rt;
+        char skipped[48] = "";
+        // Both by default (VE6KDX 28-Dec: to see which antenna and receiver does better; WSPRnet and PSKReporter
+        // get one report per station). Ticked "leave to the Flex": the Flex's modes are skipped here.
+        if (with_flex && cfg->kiwi_skip) {
+            for (int i = 0; i < n; ++i) {
+                const struct channel *c = &g.ch[i];
+                if (c->aprs || c->kiwi) continue;
+                const char *b = c->slice_idx >= 0 ? iq_band_of((double) atomic_load(&c->dial_hz) / 1e6) : c->iq_band;
+                // 630 and 2200 m aren't IQ bands: there the WSPR dial says it (VE6KDX 28-Dec: both ran twice)
+                const bool same_w = llabs(atomic_load(&c->dial_hz) - llround(k->wmhz * 1e6)) < 500;
+                if (same_w && !c->ftx_mode && !c->no_wspr && k->w) {
+                    k->w = false, strcat(skipped, " WSPR");
+                    continue;
+                }
+                if (!b || strcmp(b, k->band)) continue;
+                if (c->ftx_mode == 8 && k->f8) k->f8 = false, strcat(skipped, " FT8");
+                else if (c->ftx_mode == 4 && k->f4) k->f4 = false, strcat(skipped, " FT4");
+                else if (!c->ftx_mode && !c->no_wspr && k->w) k->w = false, strcat(skipped, " WSPR");
+            }
+            for (int q = 0; q < niq; ++q) {
+                if (strcmp(iqp[q].band, k->band)) continue;
+                if (iqp[q].cw && k->cw) k->cw = false, strcat(skipped, " CW");
+                if (iqp[q].cw && k->rtty) k->rtty = false, strcat(skipped, " RTTY");
+                if (iqp[q].f8 && k->f8) k->f8 = false, strcat(skipped, " FT8");
+                if (iqp[q].f4 && k->f4) k->f4 = false, strcat(skipped, " FT4");
+            }
+        }
+        if (skipped[0]) fprintf(stderr, "[web-888 %sm] left to the Flex, which has them on this band:%s\n", k->band, skipped);
+    }
+    // Learn the channel width, then give modes that don't fit one channel a channel of their own.
+    char note[160] = "";
+    int rate = kiwi_probe(cfg->kiwi_host, cfg->kiwi_pass, note, sizeof(note));
+    if (!rate) {
+        fprintf(stderr, "[web-888] %s; planning for 12 kHz channels, the narrowest\n", note[0] ? note : "no answer");
+        rate = 12000;
+    } else fprintf(stderr, "[web-888] %s has %d kHz channels\n", cfg->kiwi_host, rate / 1000);
+    struct kiwi_plan sp[KIWI_MAX];
+    char dropped[96];
+    int ns = kiwi_split(p, np, rate, sp, KIWI_MAX, dropped, sizeof(dropped));
+    if (dropped[0]) fprintf(stderr, "[web-888] no channels left for: %s (the receiver has %d)\n", dropped, KIWI_MAX);
+    // Frequency check: FT8 on a band the Flex decodes FT8 on too, only to compare the two (the Web-888 is GPS-locked).
+    if (with_flex && !cfg->kiwi_nocal && config_module_on(cfg, "ft8")) {
+        // The highest band the Flex has FT8 on: FT8 frequencies come in 1 Hz steps, so 1 Hz is 550 ppb on 160 m
+        // but 70 ppb on 20 m (VE6KDX 28-Dec: the 160 m check read +611 ppb with a 271 ppb spread).
+        const char *cb = NULL;
+        double cbmhz = 0;
+        for (int i = 0; i < n; ++i)
+            if (!g.ch[i].kiwi && g.ch[i].ftx_mode == 8 && g.ch[i].slice_idx >= 0 && atomic_load(&g.ch[i].dial_hz) / 1e6 > cbmhz)
+                cbmhz = atomic_load(&g.ch[i].dial_hz) / 1e6, cb = iq_band_of(cbmhz);
+        for (int q = 0; q < niq; ++q)
+            if (iqp[q].f8 && iqp[q].f8mhz > cbmhz) cbmhz = iqp[q].f8mhz, cb = iqp[q].band;
+        int merged = -1;
+        for (int j = 0; cb && j < ns && merged < 0; ++j) // a Web-888 channel with FT8 on that band already does it
+            if (!strcmp(sp[j].band, cb) && sp[j].f8) merged = j;
+        for (int j = 0; cb && j < ns && merged < 0; ++j) { // ride along on a channel of that band with no FT8/FT4 of its own
+            if (strcmp(sp[j].band, cb) || sp[j].f8 || sp[j].f4) continue;
+            struct kiwi_plan t = sp[j];
+            t.f8 = true;
+            char left[48];
+            kiwi_centre(&t, rate, left, sizeof(left));
+            if (!left[0]) t.check = true, sp[j] = t, merged = j;
+        }
+        if (cb && merged < 0 && ns < KIWI_MAX) {
+            struct kiwi_plan t;
+            if (kiwi_parse(cb, config_wspr60(cfg), &t, 1) == 1) {
+                t.w = t.f4 = t.cw = t.rtty = false;
+                t.f8 = t.check = true;
+                sp[ns++] = t;
+            }
+        }
+        if (cb) fprintf(stderr, "[web-888] checking the Flex's frequency against the Web-888's GPS clock on %sm FT8\n", cb);
+    }
+    for (int j = 0; j < ns; ++j) {
+        struct kiwi_plan *k = &sp[j];
+        if (!k->w && !k->f8 && !k->f4 && !k->cw && !k->rtty) continue;
+        struct channel *wc = NULL;
+        if (k->w && n < MAX_CHANNELS) {
+            wc = &g.ch[n];
+            memset(wc, 0, sizeof(*wc));
+            wc->letter = (char) ('a' + nkplan);
+            wc->slice_idx = -1;
+            wc->iq_idx = -1;
+            wc->kiwi = true;
+            snprintf(wc->iq_ant, sizeof(wc->iq_ant), "Web-888");
+            snprintf(wc->iq_band, sizeof(wc->iq_band), "%s", k->band);
+            atomic_init(&wc->dial_hz, llround(k->wmhz * 1e6));
+            atomic_init(&wc->dial_changed_at, 0);
+            atomic_init(&wc->pk_last_min, -1);
+            atomic_init(&wc->lost_last_min, -1);
+            wc->first_full_slot = ((int64_t) time(NULL) / 120 + 1) * 120;
+            if (rb_init(&wc->rb, RING_BLOCKS) != 0 || slot_assembler_init(&wc->sa, MODE_WSPR, 0.0, on_slot_complete, wc) != 0 ||
+                !(wc->job_buf = calloc(wc->sa.capture_n, sizeof(float)))) {
+                fprintf(stderr, "out of memory\n");
+                break;
+            }
+            char src[24];
+            snprintf(src, sizeof(src), "Web-888 %sm", k->band);
+            state_slice_update(n, wc->letter, 0, atomic_load(&wc->dial_hz));
+            state_slice_ant(n, "Web-888");
+            state_slice_mode(n, "WSPR");
+            state_slice_src(n, src);
+            n++;
+        } else k->w = false;
+        kplan[nkplan] = *k;
+        kwch[nkplan] = wc;
+        nkplan++;
+    }
+    return n;
+}
+
+static void start_kiwi(void) {
+    if (nkplan) kiwi_start(g.run_cfg.kiwi_host, g.run_cfg.kiwi_pass, kplan, nkplan, kwch);
+}
+
+static void free_channels(void) {
+    const int nch = atomic_load(&g.nch);
+    atomic_store(&g.nch, 0);
+    for (int i = 0; i < nch; ++i) {
+        rb_free(&g.ch[i].rb);
+        slot_assembler_free(&g.ch[i].sa);
+        lf_free(&g.ch[i]);
+#ifdef HAVE_CW
+        ftx_audio_stop(g.ch[i].ftxa);
+        g.ch[i].ftxa = NULL;
+#endif
+        free(g.ch[i].job_buf);
+        g.ch[i].job_buf = NULL;
+        free(g.ch[i].job_orphan); // decoders have stopped by now
+        g.ch[i].job_orphan = NULL;
+        ddc_free(g.ch[i].ddc);
+        g.ch[i].ddc = NULL;
+    }
+    state_clear_slices();
+}
+
+/// The audio counters once a minute, for the Status page (as the Flex session's loop keeps them).
+static void kiwi_minute(uint64_t *prev_pk, uint64_t *prev_lost, double *last_check) {
+    const double t_now = now_s(), span = t_now - *last_check > 1.0 ? t_now - *last_check : 60.0;
+    *last_check = t_now;
+    const int n = atomic_load(&g.nch);
+    for (int i = 0; i < n; ++i) {
+        if (!g.ch[i].kiwi) continue;
+        if (prev_pk[i] || g.ch[i].packets) {
+            atomic_store(&g.ch[i].pk_last_min, llround((double) (g.ch[i].packets - prev_pk[i]) * 60.0 / span));
+            atomic_store(&g.ch[i].lost_last_min, llround((double) (g.ch[i].seq_lost - prev_lost[i]) * 60.0 / span));
+        }
+        prev_pk[i] = g.ch[i].packets;
+        prev_lost[i] = g.ch[i].seq_lost;
+    }
+}
+
+/// No Flex: the Web-888 on its own (0.39.0). Same decoders, spots and uploads; no radio connection at all.
+static bool run_kiwi_only(void) {
+    const struct config *cfg = &g.run_cfg;
+    state_set_radio("Web-888", cfg->kiwi_host);
+    const int n = add_kiwi_channels(0, 0, false);
+    if (!nkplan) {
+        state_set_run(RS_ERROR, "No Web-888 bands chosen. Pick some under Settings > Web-888.");
+        return false;
+    }
+    atomic_store(&g.nch, n);
+    atomic_store(&g.running, true);
+    pthread_t asm_thr, dec_thr[18];
+    pthread_create(&asm_thr, NULL, assembler_main, NULL);
+    const int ndec = wspr_threads_for(cfg);
+    for (int i = 0; i < ndec; ++i) pthread_create(&dec_thr[i], NULL, decoder_main, NULL);
+    pthread_create(&dec_thr[ndec], NULL, decoder_main, (void *) 1);
+    pthread_create(&dec_thr[ndec + 1], NULL, fst4_main, NULL);
+    start_kiwi();
+    state_set_run(RS_RUNNING, "Skimming %d Web-888 channel%s at %s (no Flex)", nkplan, nkplan == 1 ? "" : "s", cfg->kiwi_host);
+    fprintf(stderr, "Skimming %d Web-888 channel(s), no Flex radio. The first full WSPR slot starts at the next even UTC minute.\n", nkplan);
+    session_ok = true;
+    uint64_t prev_pk[MAX_CHANNELS] = {0}, prev_lost[MAX_CHANNELS] = {0};
+    double last_check = now_s();
+    // Not session_should_end(): it also ends on a closed Flex connection, and with no Flex the last one is closed
+    // (VE6KDX 28-Dec: switching to "on its own" with Save stopped every channel at once)
+    for (int tick = 0; !atomic_load(&g.quit) && atomic_load(&g.want_run) && !atomic_load(&g.restart); ++tick) {
+        sleep_ms(250);
+        if (atomic_exchange(&g.live_change, false) || atomic_exchange(&g.swap_req, false)) atomic_store(&g.restart, true);
+        if (tick % 240 == 239) kiwi_minute(prev_pk, prev_lost, &last_check);
+        if (tick % 8 == 0) wf_tick(now_s());
+    }
+    kiwi_stop();
+    atomic_store(&g.running, false);
+    pthread_mutex_lock(&g.job_lock);
+    pthread_cond_broadcast(&g.job_cond);
+    pthread_mutex_unlock(&g.job_lock);
+    pthread_join(asm_thr, NULL);
+    for (int i = 0; i <= ndec + 1; ++i) pthread_join(dec_thr[i], NULL);
+    free_channels();
+    nkplan = 0;
+    return false;
 }
 
 bool run_session(void) {
@@ -2089,6 +2303,21 @@ bool run_session(void) {
     }
     state_clear_slices();
 
+    if (cfg->kiwi_only) {
+        // No Flex: let go of a connection kept from the last session (switching to "on its own" with Save)
+        if (kept) {
+            if (g.ping_started) {
+                atomic_store(&g.pinging, false);
+                pthread_join(g.ping_thr, NULL);
+                g.ping_started = false;
+            }
+            if (g.iq_api_open) flex_api_close(&g.iq_api), g.iq_api_open = false;
+            if (g.iq_udp_fd >= 0) sock_close(g.iq_udp_fd);
+            flex_api_close(&g.api);
+            if (g.udp_fd >= 0) sock_close(g.udp_fd);
+        }
+        return run_kiwi_only();
+    }
     if (!cfg->host[0]) {
         state_set_run(RS_ERROR, "No radio IP set. Enter it in Settings.");
         return false;
@@ -2557,8 +2786,9 @@ slices_ready:
             aprs_set_hf(iqp[k].apmhz, iqp[k].band, src);
             n++;
         }
+        n = add_kiwi_channels(n, niqp, true);
         atomic_store(&g.nch, n);
-        if (n == 0 && niqp == 0) {
+        if (n == 0 && niqp == 0 && !nkplan) {
             if (!cfg->manage_slices) {
                 // Following SmartSDR, the operator may simply not have opened the slices yet: look again (15 s, then
                 // backing off like any retry) instead of stopping (VE6KDX 21-Dec: slices B-D opened after Start were only found after Stop/Start).
@@ -2585,12 +2815,13 @@ slices_ready:
     for (int i = 0; i < ndec; ++i) pthread_create(&dec_thr[i], NULL, decoder_main, NULL);
     pthread_create(&dec_thr[ndec], NULL, decoder_main, (void *) 1); // FT8/FT4 slices
     pthread_create(&dec_thr[ndec + 1], NULL, fst4_main, NULL);        // FST4/FST4W on 630/2200 m slices
+    start_kiwi();
 
     {
         int ok = 0;
         const int n = atomic_load(&g.nch);
         for (int i = 0; i < n && !session_should_end(); ++i) ok += setup_channel(&g.ch[i]) == 0;
-        if (ok == 0 && niqp == 0) {
+        if (ok == 0 && niqp == 0 && !nkplan) {
             state_set_run(RS_ERROR, "Could not start any DAX audio streams.");
             goto out;
         }
@@ -2615,10 +2846,12 @@ slices_ready:
                 snprintf(lo + l, sizeof(lo) - l, ". Turn on multiFLEX in SmartSDR (Settings > Radio Setup) so OctoSkim "
                                                  "runs as its own station and SmartSDR stays light");
             }
+            char kw[48] = "";
+            if (nkplan) snprintf(kw, sizeof(kw), " + %d Web-888 channel%s", nkplan, nkplan == 1 ? "" : "s");
             if (niqp)
-                state_set_run(RS_RUNNING, "Skimming %d slice%s and %d IQ stream%s%s", nsl, nsl == 1 ? "" : "s", niqp,
-                              niqp == 1 ? "" : "s", lo);
-            else state_set_run(RS_RUNNING, "Skimming %d slice%s%s", ok, ok == 1 ? "" : "s", lo);
+                state_set_run(RS_RUNNING, "Skimming %d slice%s and %d IQ stream%s%s%s", nsl, nsl == 1 ? "" : "s", niqp,
+                              niqp == 1 ? "" : "s", kw, lo);
+            else state_set_run(RS_RUNNING, "Skimming %d slice%s%s%s", nsl, nsl == 1 ? "" : "s", kw, lo);
         }
         {
             int nw = 0, n8 = 0, n4 = 0, nv = 0, na = 0, nh = 0;
@@ -2814,6 +3047,7 @@ slices_ready:
     }
 
 out:;
+    kiwi_stop(); // before the decoders it feeds
     // Keep the connection for the next session when this one ends only because the settings or the plan changed.
     const bool keep = !retry && skimming && g.own_station && !atomic_load(&g.api.closed) && atomic_load(&g.restart) &&
                       !atomic_load(&g.quit) && atomic_load(&g.want_run) && link_reusable();
@@ -2861,24 +3095,8 @@ out:;
         g.udp_fd = -1;
     }
     link_kept = keep;
-    const int nch = atomic_load(&g.nch);
-    atomic_store(&g.nch, 0);
-    for (int i = 0; i < nch; ++i) {
-        rb_free(&g.ch[i].rb);
-        slot_assembler_free(&g.ch[i].sa);
-        lf_free(&g.ch[i]);
-#ifdef HAVE_CW
-        ftx_audio_stop(g.ch[i].ftxa);
-        g.ch[i].ftxa = NULL;
-#endif
-        free(g.ch[i].job_buf);
-        g.ch[i].job_buf = NULL;
-        free(g.ch[i].job_orphan); // decoders have stopped by now
-        g.ch[i].job_orphan = NULL;
-        ddc_free(g.ch[i].ddc);
-        g.ch[i].ddc = NULL;
-    }
-    state_clear_slices();
+    free_channels();
+    nkplan = 0;
     return retry;
 }
 

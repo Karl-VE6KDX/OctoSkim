@@ -21,7 +21,7 @@
 #define WF_ENG 4 // views at once (the PC and an iPad can look at different slices)
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
-static _Atomic int any_slice, any_iq; // bit per channel / stream being viewed
+static _Atomic int any_slice, any_iq, any_kiwi; // bit per channel / stream being viewed
 static uint64_t gen_next;
 struct eng {
     int kind, idx;
@@ -140,13 +140,15 @@ int wf_select(int kind, int idx, int rate, int real, double base_mhz, double lo_
         w.kind = kind;
     }
     E[e].last_req = now;
-    int ms = 0, mi = 0;
+    int ms = 0, mi = 0, mk = 0;
     for (int i = 0; i < WF_ENG; ++i) {
         if (E[i].kind == WF_SLICE && E[i].idx >= 0 && E[i].idx < 31) ms |= 1 << E[i].idx;
         if (E[i].kind == WF_IQ && E[i].idx >= 0 && E[i].idx < 31) mi |= 1 << E[i].idx;
+        if (E[i].kind == WF_KIWI && E[i].idx >= 0 && E[i].idx < 31) mk |= 1 << E[i].idx;
     }
     atomic_store(&any_slice, ms);
     atomic_store(&any_iq, mi);
+    atomic_store(&any_kiwi, mk);
     pthread_mutex_unlock(&lk);
     return e;
 }
@@ -215,7 +217,7 @@ static void feed(int kind, int idx, const float *x, size_t n) {
     for (int i = 0; i < WF_ENG; ++i)
         if (E[i].kind == kind && E[i].idx == idx) {
             wp = &E[i];
-            push(x, n, kind == WF_IQ);
+            push(x, n, kind != WF_SLICE);
         }
     pthread_mutex_unlock(&lk);
 }
@@ -228,16 +230,23 @@ void wf_feed_iq(int idx, const float *iq, size_t frames) {
     feed(WF_IQ, idx, iq, frames);
 }
 
+void wf_feed_kiwi(int idx, const float *iq, size_t frames) {
+    if (!iq || idx < 0 || idx > 30 || !(atomic_load(&any_kiwi) & (1 << idx))) return;
+    feed(WF_KIWI, idx, iq, frames);
+}
+
 void wf_tick(double now) {
     pthread_mutex_lock(&lk);
-    int ms = 0, mi = 0;
+    int ms = 0, mi = 0, mk = 0;
     for (int i = 0; i < WF_ENG; ++i) {
         if (E[i].kind != WF_OFF && now - E[i].last_req > 15.0) E[i].kind = WF_OFF; // nobody looking
         if (E[i].kind == WF_SLICE && E[i].idx >= 0 && E[i].idx < 31) ms |= 1 << E[i].idx;
         if (E[i].kind == WF_IQ && E[i].idx >= 0 && E[i].idx < 31) mi |= 1 << E[i].idx;
+        if (E[i].kind == WF_KIWI && E[i].idx >= 0 && E[i].idx < 31) mk |= 1 << E[i].idx;
     }
     atomic_store(&any_slice, ms);
     atomic_store(&any_iq, mi);
+    atomic_store(&any_kiwi, mk);
     pthread_mutex_unlock(&lk);
 }
 

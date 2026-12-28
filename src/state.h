@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STATE_MAX_SLICES 12
+#define STATE_MAX_SLICES 25
 #define STATE_HISTORY 20000
 #define QUIET_BUCKETS 12   ///< 10-minute buckets: the last hour and the hour before it
 #define QUIET_BEFORE_MIN 10 ///< decodes in the hour before that make an hour of silence worth a warning

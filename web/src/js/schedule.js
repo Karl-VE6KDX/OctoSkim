@@ -70,7 +70,7 @@ async function saveSched(extra) {
 }
 const saveSchedSoon = () => { clearTimeout(schedSaveTimer); $("schedSaved").textContent = "Unsaved…"; schedSaveTimer = setTimeout(saveSched, 700); };
 
-function renderSchedAll() { renderSchedTop(); renderTimeline(); renderSlots(); renderPlanNote(); refreshBandsLock(); if (!$("tab-sched").classList.contains("hidden")) renderCompare(); }
+function renderSchedAll() { renderSchedTop(); renderTimeline(); renderSlots(); renderPlanNote(); refreshBandsLock(); }
 
 function renderSchedTop() {
   const sc = schedSun || {}, on = !!(cfg && cfg.sched_on), manage = !!(cfg && cfg.manage_slices);
@@ -615,11 +615,14 @@ async function renderCompare(force) {
     try { cmpData = await (await fetch("/api/compare")).json(); } catch (e) { cmpData = null; }
   }
   const c = (cmpData && cmpData.compare) || [];
-  $("cmpCard").classList.toggle("hidden", !c.length && !(cmpData && cmpData.merged));
+  // Shown once a WSPR band runs on two receivers (side by side, or the Flex and a Web-888), before data arrives too
+  const wb = ((state && state.slices) || []).filter(s => (s.mode || modeOfFreq(s.dial_mhz)) === "WSPR").map(s => bandOf(s.dial_mhz));
+  const twice = wb.some((b, i) => wb.indexOf(b) !== i);
+  $("cmpCard").classList.toggle("hidden", !c.length && !(cmpData && cmpData.merged) && !twice);
   $("cmpBody").innerHTML = c.length ? `<table class="res"><thead><tr><th>Band</th><th>Antennas</th><th>Stations</th><th>Heard on both</th><th>Only on one</th><th>SNR on both</th><th>Same slot</th></tr></thead><tbody>` +
     c.map(x => `<tr><td>${esc(x.band)} m</td><td>${esc(x.a)} / ${esc(x.b)}</td><td>${x.stations_a} / ${x.stations_b}</td><td>${x.both}</td><td>${x.only_a} / ${x.only_b}</td>
       <td>${x.both ? `${x.diff > 0 ? esc(x.a) + " +" + x.diff : x.diff < 0 ? esc(x.b) + " +" + (-x.diff) : "even"} dB` : "–"}</td><td>${x.same_slot ? `${x.same_slot} spots, ${x.same_diff > 0 ? esc(x.a) + " +" + x.same_diff : x.same_diff < 0 ? esc(x.b) + " +" + (-x.same_diff) : "even"} dB` : "–"}</td></tr>`).join("") + `</tbody></table>`
-    : `<p class="sub">No band has run on two antennas in the last hour.</p>`;
+    : `<p class="sub">No station heard on two receivers of one band yet. It fills in over the next few WSPR slots.</p>`;
   $("cmpMerged").textContent = cmpData && cmpData.merged ? `${cmpData.merged} duplicate WSPR spot${cmpData.merged === 1 ? "" : "s"} merged (the better copy went to WSPRnet).` : "";
 }
 async function runPlan(i) {
@@ -697,6 +700,7 @@ function showSec(sec) {
   document.querySelectorAll("#form fieldset[data-sec]").forEach(f => f.classList.toggle("hidden", f.dataset.sec !== sec));
   document.querySelectorAll("#setNav [data-sec]").forEach(b => b.classList.toggle("on", b.dataset.sec === sec));
   if (sec === "ag") pollAgLive();
+  if (sec === "kiwi") pollKiwiLive();
   // A new section starts at its top: one left scrolled half-way down a long section hid its first settings under the header
   const f = document.querySelector(`#form fieldset[data-sec="${sec}"]`), hdr = document.getElementById("topbar");
   if (f && f.getBoundingClientRect().top < (hdr ? hdr.getBoundingClientRect().bottom : 0)) window.scrollTo(0, Math.max(0, window.scrollY + f.getBoundingClientRect().top - (hdr ? hdr.offsetHeight : 0) - 12));
@@ -788,8 +792,10 @@ async function saveSettings(opt) {
     igate_call: $("igate_call").value.trim().toUpperCase(), igate_server: $("igate_server").value.trim() || "rotate.aprs2.net:14580",
     igate_beacon: $("igate_beacon").checked ? 1 : 0, igate_comment: $("igate_comment").value.trim(), position: $("position").value.trim(),
     ag: $("ag").checked ? 1 : 0, ag_host: $("ag_host").value.trim(), ag_map: [["A", $("agA").value], ["B", $("agB").value]].filter(([, v]) => v).map(([p, v]) => p + "=" + v).join(","),
-    ant_info: antInfoFromForm()
+    ant_info: antInfoFromForm(),
+    kiwi_host: $("kiwi_host").value.trim(), kiwi_ch: kiwiChText(), kiwi_only: $("kiwi_only").value, kiwi_nocal: $("kiwi_cal").checked ? 0 : 1, kiwi_skip: $("kiwi_skip").checked ? 1 : 0
   });
+  if ($("kiwi_pass").value || kiwiPassClear) p.set("kiwi_pass", $("kiwi_pass").value);
   if (lock) ["freqs", "ants", "cw_bands", "iq_rate", "lf630", "lf2200", "extra"].forEach(k => p.delete(k));
   const r = await post("/api/config", p.toString());
   $("saveMsg").textContent = r.ok ? (r.warning || (r.applied === "live" ? "Saved and applied. Nothing had to restart."

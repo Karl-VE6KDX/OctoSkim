@@ -2,7 +2,7 @@
 
 <h1 align="center">OctoSkim</h1>
 
-<p align="center">A multi-mode skimmer for FlexRadio 6000/8000-series radios: WSPR, FST4W, FST4, FT8, FT4, CW, RTTY and APRS (2 m and HF),<br>
+<p align="center">A multi-mode skimmer for FlexRadio 6000/8000-series radios and the Web-888 / KiwiSDR: WSPR, FST4W, FST4, FT8, FT4, CW, RTTY and APRS (2 m and HF),<br>
 decoded from slices and IQ streams in one program, with spots to the panadapter, WSPRnet, PSKReporter, APRS-IS and cluster software.</p>
 
 <p align="center"><i>OctoSkim was called FlexSkim up to version 0.31.0. Updating keeps your settings.</i></p>
@@ -47,6 +47,12 @@ iPad or iPhone, with times in UTC or local. The built-in **Help** page (also `HE
 Run on the air on FLEX-6700s, a FLEX-6400 and a FLEX-8600M (SmartSDR v4.x). OctoSkim reads the model when it connects and fits its slices, panadapters and
 IQ streams to it: 8 slices on a 6700, 4 on a 6600/6500/8600/AU-520, 2 on a 6400/6300/8400/AU-510. Other models
 were only tested against a simulated radio, so reports are welcome (Settings > Troubleshooting > Save support report).
+
+**Web-888 and KiwiSDR** (0.39.0): OctoSkim can also take IQ from up to 12-13 channels of a Web-888 (or a KiwiSDR) on your
+network, next to the Flex for more bands, or on its own with no Flex. It decodes WSPR, FT8, FT4, CW and RTTY from them
+with the same decoders, and compares the Flex's frequency with the Web-888's GPS-corrected clock. Bands both receivers
+have run on both, so you can compare the antennas and receivers station by station; WSPRnet and PSKReporter still get
+one report per station. Tested on air with a Web-888 (firmware v2026.1106, 12 kHz channels) next to a FLEX-6700.
 
 ## Install
 
@@ -109,12 +115,14 @@ src/decoder_*.c     WSPR (wsprd) and FST4 (WSJT-X Fortran) wrappers
 src/ftx.c, cw*.c    FT8/FT4 (WSJT-X decoder, ft8_lib fallback) and the CW skimmer (DeepCW + ONNX Runtime)
 src/rtty.c          RTTY skimmer: finds 170 Hz tone pairs, FSK demodulator with fldigi-style threshold, Baudot
 src/iq.c, wf.c      DAX IQ streams, Console waterfalls
+src/kiwi.c          Web-888 / KiwiSDR channels (websocket IQ), channel planning, Flex frequency check
 src/aprs.c          APRS: AFSK 1200 (2 m) and 300 (HF) demodulators, AX.25/APRS parser, receive-only iGate
 src/outfeed.c       PSKReporter, telnet spot port, WSJT-X UDP; wsprnet.c: WSPRnet
 src/cluster.c, dxcc.c, dxlog.c, spotlist.c, scp.c   DX cluster, cty.dat, ADIF/N1MM log, spot list, Super Check Partial
 web/src/            the web page: index.html, style.css, js/*.js (joined and built into the program at compile time)
 tools/help/         the Help page source and its builder (make_help.py)
 tools/site/         the website builder (make_site.py)
+tools/kiwisim/      Web-888 / KiwiSDR simulator for testing
 packaging/windows/  installer (NSIS), icon, Windows README
 tests/              unit tests and decoder regression tests (tests/data: real 40 m and 630 m recordings)
 third_party/        wsprd, fst4 (WSJT-X), ft8_lib, deepcw, onnxruntime, Windows FFTW

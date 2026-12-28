@@ -287,6 +287,7 @@ async function loadConfig() {
     $("igate_comment").value = cfg.igate_comment || "";
     $("position").value = cfg.position || "";
     $("ag").checked = !!cfg.ag; $("ag_host").value = cfg.ag_host || "";
+    kiwiLoad();
     { const m = cfg.ag_map || ""; $("agA").value = (m.match(/A=(ANT\d)/) || [])[1] || ""; $("agB").value = (m.match(/B=(ANT\d)/) || [])[1] || ""; }
   }
   (!cfg.manage_slices ? $("uListen") : cfg.standalone ? $("uOwn") : $("uShare")).checked = true;

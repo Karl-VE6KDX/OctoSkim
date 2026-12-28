@@ -63,6 +63,7 @@
 #include "vita49.h"
 #include "web_assets.h"
 #include "wsprnet.h"
+#include "kiwi.h"
 
 #include "app.h"
 
@@ -691,6 +692,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         jbuf_raw(&j, "{");
         jbuf_kv_str(&j, "version", OCTOSKIM_VERSION);
         ag_json(&j);
+        kiwi_json(&j);
         if (n_active_streams() > 0) jbuf_kv_num(&j, "radio_clock_offset_s", atomic_load(&g.radio_clock_off_us) / 1e6, 3);
         {
             int worst = -1, mins = 0;
@@ -750,9 +752,9 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             jbuf_kv_bool(&j, "tx", tx);
             jbuf_kv_num(&j, "dial_mhz", (double) atomic_load(&c->dial_hz) / 1e6, 6);
             jbuf_kv_str(&j, "mode", c->aprs == 2 ? "APRS HF" : c->aprs ? "APRS" : c->ftx_mode == 8 ? "FT8" : c->ftx_mode == 4 ? "FT4" : "WSPR");
-            if (c->iq_idx >= 0) {
-                char src[16];
-                snprintf(src, sizeof(src), "IQ %sm", iqp[c->iq_idx].band);
+            if (c->iq_idx >= 0 || c->kiwi) {
+                char src[24];
+                snprintf(src, sizeof(src), "%s %sm", c->kiwi ? "Web-888" : "IQ", c->kiwi ? c->iq_band : iqp[c->iq_idx].band);
                 jbuf_kv_str(&j, "src", src);
             }
             jbuf_kv_int(&j, "packets", (long long) c->packets);
@@ -908,7 +910,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
     if (post && !strcmp(req->path, "/api/config")) {
         static const char *keys[] = {"host",   "station",       "slices", "first_dax", "gain",
                                      "decoders", "wspr_threads", "call",        "grid",   "upload",    "manage_slices",
-                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "modules", "setup_done"};
+                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "modules", "setup_done"};
         pthread_mutex_lock(&g.cfg_lock);
         struct config c = g.cfg;
         pthread_mutex_unlock(&g.cfg_lock);
@@ -936,7 +938,8 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             return;
         }
         // CW streams or APRS alone are fine; so is nothing yet while finishing the first-start setup
-        if (c.manage_slices && c.nfreqs == 0 && !c.cw_bands[0] && !c.aprs && c.aprs_hf <= 0 && g.cfg.setup_done) {
+        if (c.manage_slices && c.nfreqs == 0 && !c.cw_bands[0] && !c.aprs && c.aprs_hf <= 0 && g.cfg.setup_done &&
+            !(c.kiwi_host[0] && c.kiwi_ch[0])) {
             respond_text(resp, 400, "application/json", "{\"ok\":false,\"error\":\"Pick at least one band\"}");
             return;
         }
@@ -1006,7 +1009,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         int kind = WF_OFF, idx = -1, eng = -1;
         uint64_t since = 0;
         double lo = NAN, hi = NAN;
-        if (http_param(req->query, "k", v, sizeof(v)) == 0) kind = v[0] == 's' ? WF_SLICE : v[0] == 'i' ? WF_IQ : WF_OFF;
+        if (http_param(req->query, "k", v, sizeof(v)) == 0) kind = v[0] == 's' ? WF_SLICE : v[0] == 'i' ? WF_IQ : v[0] == 'w' ? WF_KIWI : WF_OFF;
         if (http_param(req->query, "i", v, sizeof(v)) == 0) idx = atoi(v);
         if (http_param(req->query, "since", v, sizeof(v)) == 0) since = strtoull(v, NULL, 10);
         if (http_param(req->query, "lo", v, sizeof(v)) == 0 && v[0]) lo = atof(v);
@@ -1030,6 +1033,15 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             if (!(lo == lo) || lo < -half) lo = -half;
             if (!(hi == hi) || hi > half) hi = half;
             eng = wf_select(WF_IQ, idx, q->rate_set, 0, q->centre_mhz, lo, hi, lps_iq[sp]);
+        } else if (kind == WF_KIWI) { // a Web-888 channel (0.39.0)
+            int krate = 0;
+            double kc = 0;
+            if (kiwi_wf_view(idx, &krate, &kc)) {
+                const double half = krate * 0.45;
+                if (!(lo == lo) || lo < -half) lo = -half;
+                if (!(hi == hi) || hi > half) hi = half;
+                eng = wf_select(WF_KIWI, idx, krate, 0, kc, lo, hi, lps_iq[sp]);
+            }
         }
         const size_t cap = 1200000;
         char *buf = malloc(cap);
@@ -1055,6 +1067,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         }
         jbuf_raw(&j, "]");
         iq_json(&j);
+        kiwi_wf_json(&j);
         wf_json(&j, eng, since, since ? 200 : 400);
         jbuf_raw(&j, "}");
         respond_json(resp, buf, jbuf_done(&j));

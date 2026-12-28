@@ -16,7 +16,7 @@ function renderCw() {
   let info;
   if (!d.ready) info = "CW decoder off: " + (d.error || "not started");
   else if (!(d.bands || []).length) info = "CW decoder ready. Tick bands in Settings > CW skimmer to start skimming.";
-  else info = (d.bands || []).map(b => `${b.band} m: ${b.signals.length} signals, ${b.decode_ms} ms` + (b.dropped ? `, ${b.dropped} samples dropped` : "")).join(" · ");
+  else info = (d.bands || []).map(b => `${b.band} m${b.rx ? " " + b.rx : ""}: ${b.signals.length} signals, ${b.decode_ms} ms` + (b.dropped ? `, ${b.dropped} samples dropped` : "")).join(" · ");
   const sc = d.scp;
   if (sc) info += " · " + (!sc.on ? "known-calls list off" : sc.calls ? `${sc.calls.toLocaleString()} known calls (${sc.date})` : "known-calls list: " + sc.status);
   $("cwInfo").textContent = info;
@@ -27,9 +27,9 @@ function renderCw() {
       `<td class="dim">${s.cq ? "CQ" : ""}</td><td class="num">${s.snr}</td><td class="num">${s.wpm || ""}</td><td class="dim">${esc(s.text)}</td></tr>`;
   }).join("") : '<tr><td colspan="8" class="dim">No CW spots yet. A call is spotted once it has been copied twice.</td></tr>';
   const sigs = [];
-  for (const b of d.bands || []) if (!fb || b.band === fb) for (const g of b.signals) if (g.text.replace(/\s/g, "").length >= 4) sigs.push({ band: b.band, ...g });
+  for (const b of d.bands || []) if (!fb || b.band === fb) for (const g of b.signals) if (g.text.replace(/\s/g, "").length >= 4) sigs.push({ band: b.band, rx: b.rx || "", ...g });
   $("cwSigs").innerHTML = sigs.length ? sigs.map(g =>
-    `<tr><td>${esc(g.band)} m</td><td class="num">${g.khz.toFixed(1)}</td><td class="num">${g.snr}</td><td class="num">${g.wpm || ""}</td>` +
+    `<tr><td>${esc(g.band)} m${g.rx ? ` <span class="dim">${esc(g.rx)}</span>` : ""}</td><td class="num">${g.khz.toFixed(1)}</td><td class="num">${g.snr}</td><td class="num">${g.wpm || ""}</td>` +
     `<td class="call">${esc(g.call)}</td><td class="dim" style="font-family:ui-monospace,monospace;white-space:pre">${esc(g.text.slice(-70))}</td></tr>`).join("")
     : '<tr><td colspan="6" class="dim">Nothing being copied.</td></tr>';
 }
@@ -51,16 +51,16 @@ function renderRtty() {
   const fb = sel.value, fc = $("rtCall").value.trim().toUpperCase(), cq = $("rtCq").checked;
   $("rtInfo").textContent = !(d.bands || []).length
     ? (modOn("cw") || modOn("rtty") ? "Not skimming. RTTY is decoded on the CW bands' IQ streams: tick bands (CW mode) and press Start." : "")
-    : d.bands.map(b => `${b.band} m ${b.lo_khz.toFixed(1)}-${b.hi_khz.toFixed(1)} kHz: ${b.signals.length} signals` + (b.dropped ? `, ${b.dropped} samples dropped` : "")).join(" · ");
+    : d.bands.map(b => `${b.band} m${b.rx ? " " + b.rx : ""} ${b.lo_khz.toFixed(1)}-${b.hi_khz.toFixed(1)} kHz: ${b.signals.length} signals` + (b.dropped ? `, ${b.dropped} samples dropped` : "")).join(" · ");
   const spots = (d.spots || []).filter(s => (!fb || s.band === fb) && (!fc || s.call.includes(fc)) && (!cq || s.cq));
   $("rtRows").innerHTML = spots.length ? spots.map(s =>
     `<tr><td>${fmtTime(s.t, false)}</td><td>${esc(s.band)} m</td><td class="num">${s.khz.toFixed(1)}</td><td class="call">${esc(s.call)}${s.known ? ' <span class="dim" title="In the Super Check Partial list">✓</span>' : ""}</td>` +
     `<td class="dim">${s.cq ? "CQ" : ""}${s.rev ? ' <span title="Sent with mark and space swapped">rev</span>' : ""}</td><td class="num">${s.snr}</td><td class="dim">${esc(s.text)}</td></tr>`).join("")
     : '<tr><td colspan="7" class="dim">No RTTY spots yet. A call is spotted once it has been copied twice after CQ or DE.</td></tr>';
   const sigs = [];
-  for (const b of d.bands || []) if (!fb || b.band === fb) for (const g of b.signals) if (g.text.replace(/\s/g, "").length >= 4) sigs.push({ band: b.band, ...g });
+  for (const b of d.bands || []) if (!fb || b.band === fb) for (const g of b.signals) if (g.text.replace(/\s/g, "").length >= 4) sigs.push({ band: b.band, rx: b.rx || "", ...g });
   $("rtSigs").innerHTML = sigs.length ? sigs.map(g =>
-    `<tr class="${g.q < 80 ? "dimrow" : ""}"><td>${esc(g.band)} m</td><td class="num">${g.khz.toFixed(1)}</td><td class="num">${g.snr}</td>` +
+    `<tr class="${g.q < 80 ? "dimrow" : ""}"><td>${esc(g.band)} m${g.rx ? ` <span class="dim">${esc(g.rx)}</span>` : ""}</td><td class="num">${g.khz.toFixed(1)}</td><td class="num">${g.snr}</td>` +
     `<td class="num" title="Characters that ended with a good stop bit">${g.q}%</td><td class="call">${esc(g.call)}</td>` +
     `<td class="dim" style="font-family:ui-monospace,monospace;white-space:pre">${esc(g.text.slice(-70))}</td></tr>`).join("")
     : '<tr><td colspan="6" class="dim">Nothing being copied.</td></tr>';
@@ -92,7 +92,7 @@ function renderFt() {
     const t = fmtTime(x.t, true);
     const km = cfg && cfg.grid && x.grid ? distKm(cfg.grid, x.grid) : null;
     const msg = esc(x.text).replace(esc(x.call), `<span class="call">${esc(x.call)}</span>`);
-    return `<tr><td>${t}</td><td>${esc(x.band)} m</td><td>${x.mode}</td><td class="num">${x.snr}</td><td class="num">${x.dt.toFixed(1)}</td>` +
+    return `<tr><td>${t}</td><td>${esc(x.band)} m${x.rx ? ` <span class="dim" title="Heard on the Web-888">${esc(x.rx)}</span>` : ""}</td><td>${x.mode}</td><td class="num">${x.snr}</td><td class="num">${x.dt.toFixed(1)}</td>` +
       `<td class="num">${x.mhz.toFixed(6)}</td><td>${msg}</td><td class="num">${km != null ? Math.round(km).toLocaleString() : ""}</td></tr>`;
   }).join("") : '<tr><td colspan="8" class="dim">No FT8/FT4 decodes yet. They come in every 15 s (FT8) and 7.5 s (FT4).</td></tr>';
 }
@@ -104,8 +104,9 @@ function renderFtCards() {
   const d = ftData || { bands: [], decodes: [] };
   const list = d.decodes || [];
   const who = x => x ? ` <span class="who">${esc(x.call)}</span>` : "";
-  const stats = (band, mode, cycle) => {
-    const rows = list.filter(x => x.band === band && (!mode || x.mode === mode));
+  // rx: "" = the Flex, "Web-888" = the Web-888 (0.39.0); each receiver's card counts only its own decodes
+  const stats = (band, mode, cycle, rx = "") => {
+    const rows = list.filter(x => x.band === band && (!mode || x.mode === mode) && (x.rx || "") === rx);
     const newest = rows.reduce((m, x) => Math.max(m, x.t), 0);
     // A slice's cycle is 15 s (FT4: two 7.5 s halves); without one, the newest decode time.
     const last = cycle ? rows.filter(x => x.t >= cycle && x.t < cycle + 15) : rows.filter(x => x.t === newest);
@@ -124,7 +125,7 @@ function renderFtCards() {
   };
   const link = `<a href="#ft8" onclick="ftSub='decodes';showFtSub(true);return false">Decodes</a>`;
   // Activity bars, 2 minutes each over the last hour, FT8 and FT4 stacked in two shades (kept by OctoSkim).
-  const hist = (band, mode) => (d.hist || []).filter(h => h.band === band && (!mode || h.mode === mode));
+  const hist = (band, mode, rx = "") => (d.hist || []).filter(h => h.band === band && (!mode || h.mode === mode) && (h.rx || "") === rx);
   const spark = hs => {
     const n = 30, f8 = hs.find(h => h.mode === "FT8") || hs.find(h => h.mode === "FST4"), f4 = hs.find(h => h.mode === "FT4");
     const at = (h, i) => h ? h.counts[i] || 0 : 0;
@@ -167,6 +168,15 @@ function renderFtCards() {
       ${cardTop({ letter: "IQ", iq: true, band: b.band + "m", mode: "FT8/FT4", ok: iqs ? !!iqs.audio : true, fill: iqs ? iqs.last_fill ?? null : undefined, tot: st.newest ? st.n + " last cycle" : "", detail: "From the IQ stream · " + esc(b.modes) })}
       ${spark(hist(b.band, ""))}
       <div class="kv">${kvStats(st)}${hourRows(hist(b.band, ""))}
+        <span>Messages</span><span>${link}</span>
+      </div></div>`]);
+  }
+  for (const b of (d.bands || []).filter(b => b.source === "web888")) { // a Web-888 channel's FT8/FT4 (0.39.0)
+    const st = stats(b.band, "", 0, "Web-888");
+    cards.push([300 / parseFloat(b.band) + 0.001, `<div class="card cxc">
+      ${cardTop({ letter: "888", iq: true, band: b.band + "m", mode: /FT4/.test(b.modes) && /FT8/.test(b.modes) ? "FT8/FT4" : /FT4/.test(b.modes) ? "FT4" : "FT8", ok: b.ok, tot: st.newest ? st.n + " last cycle" : "", detail: "Web-888 · " + esc(b.modes) })}
+      ${spark(hist(b.band, "", "Web-888"))}
+      <div class="kv">${kvStats(st)}${hourRows(hist(b.band, "", "Web-888"))}
         <span>Messages</span><span>${link}</span>
       </div></div>`]);
   }

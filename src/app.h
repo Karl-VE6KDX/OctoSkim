@@ -64,7 +64,7 @@
 #include "wsprnet.h"
 
 
-#define MAX_CHANNELS 12        // 8 slices + WSPR taken from up to 4 IQ streams
+#define MAX_CHANNELS 25        // 8 slices + WSPR taken from up to 4 IQ streams + 13 Web-888 channels (0.39.0)
 #define MAX_DECODES 64
 #define DAX_RATE 24000          // reduced-bandwidth DAX (see vita49.h)
 #define RING_BLOCKS 1024        // 1024 blocks x 64 samples at 12 kHz = ~5.5 s of slack per slice
@@ -128,6 +128,7 @@ struct channel {
 
     struct ring_buffer rb;
     struct slot_assembler sa;   // Assembler thread only
+    bool kiwi;                  // WSPR from a Web-888 channel (0.39.0): iq_idx = slice_idx = -1, iq_band its band
     bool no_wspr;               // 630/2200 m slice with WSPR unticked (FST4/FST4W only): WSPR slots aren't decoded
     struct lfjob lf[2];         // [0] FST4, [1] FST4W on a 630/2200 m slice (period 0 = off)
     int ftx_mode;               // 0 = WSPR, 8 = FT8, 4 = FT4 (from the slice's dial frequency at session start)
@@ -282,7 +283,8 @@ static inline const char *chan_name(const struct channel *c) {
     static _Thread_local char b[4][16];
     static _Thread_local int k;
     char *o = b[k++ & 3];
-    if (c->iq_idx >= 0 && c->slice_idx < 0) snprintf(o, 16, "IQ %sm", c->iq_band);
+    if (c->kiwi) snprintf(o, 16, "Web-888 %sm", c->iq_band);
+    else if (c->iq_idx >= 0 && c->slice_idx < 0) snprintf(o, 16, "IQ %sm", c->iq_band);
     else snprintf(o, 16, "slice %c", c->letter);
     return o;
 }
@@ -310,6 +312,13 @@ struct config config_with_plan(const struct config *cfg, const struct plan *p);
 void cw_start_streams(void);
 void cw_stop_streams(void);
 void ddc_free(struct ddc *d);
+struct ddc *ddc_new(int rate, double shift_hz);
+struct cw_spot;
+struct rtty_spot;
+struct ftx_decode;
+void kiwi_cw_spot(const struct cw_spot *c, void *user);
+void kiwi_rtty_spot(const struct rtty_spot *r, void *user);
+void on_ftx_decode(const struct ftx_decode *d, void *user);
 void *decoder_main(void *arg);
 void dx_start(const struct config *c);
 struct ag_input;
@@ -327,7 +336,6 @@ void lf_free(struct channel *c);
 const char *lf_name(const struct lfjob *j, char *out, size_t n);
 bool lf_setup(struct channel *c, int64_t dial_hz);
 extern int niqp;
-void on_ftx_decode(const struct ftx_decode *d, void *user);
 void on_slot_complete(int64_t slot_start, const float *buf, size_t n, double fill, void *user);
 void on_status(uint32_t from, int ntok, char **tok, void *user);
 void plan_iq_bands(void);

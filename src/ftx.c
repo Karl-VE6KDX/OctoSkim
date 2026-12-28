@@ -560,7 +560,7 @@ struct ftx_band *ftx_band_start_skip(const char *band, double centre_mhz, int ra
     int bi = -1;
     for (size_t i = 0; i < sizeof(dials) / sizeof(dials[0]); ++i)
         if (strcmp(dials[i].band, band) == 0) bi = (int) i;
-    if (bi < 0 || rate < 24000 || rate % AUDIO_RATE) return NULL;
+    if (bi < 0 || rate < 12000 || rate % AUDIO_RATE) return NULL;
     if (getenv("FTX_TEST_CENTRE")) centre_mhz = atof(getenv("FTX_TEST_CENTRE")); // replaying a recording (tests)
     // A mode is covered when dial .. dial + 3.2 kHz sits inside 90% of the stream.
     const double half = rate * 0.45 / 1e6;

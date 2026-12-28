@@ -473,6 +473,12 @@
   @media (max-width: 900px) { .apgrid { grid-template-columns: 1fr; } .apmap { height: 55vh; } }
 
 /* Settings > Antenna Genius */
+.kmx { border-collapse: collapse; font-size: 12px; }
+.kmx th, .kmx td { padding: 2px 4px; text-align: center; }
+.kmx th { font-weight: 600; color: var(--muted); }
+.kmx td.l { text-align: left; color: var(--muted); padding-right: 8px; }
+.kmx input { margin: 0; }
+.kmxwrap { overflow-x: auto; }
 .aglive { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 4px; }
 .aglive .agh { margin: 14px 0 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .aglink { font-size: 13px; display: flex; align-items: center; gap: 8px; }

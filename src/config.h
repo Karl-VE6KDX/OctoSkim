@@ -112,13 +112,19 @@ struct config {
     char ag_host[128];     ///< its address ("" = find it on the LAN)
     char ag_map[64];       ///< ports without a Flex binding in the AG: "A=ANT1,B=ANT2" ("" = bound ports only)
     char ant_info[400];    ///< Antennas module (0.38.0): "ANT1=name|bands|amp;RX_B=630 Inv-L|2200,630|" (bands "" = all)
+    char kiwi_host[128];   ///< Web-888 / KiwiSDR receiver address, host[:port] (0.39.0); "" = none
+    char kiwi_pass[64];    ///< its user password ("" = none set)
+    bool kiwi_only;        ///< no Flex: run on the Web-888 alone
+    bool kiwi_skip;        ///< leave modes the Flex already has on a band to the Flex (default: run both, to compare)
+    bool kiwi_nocal;       ///< don't spend a channel checking the Flex's frequency against the Web-888's GPS
+    char kiwi_ch[256];     ///< its channels: "20:W8,40:W,30:WC" (band:modes, W=WSPR 8=FT8 4=FT4 C=CW R=RTTY)
     char position[48];     ///< exact station position (lat, lon) for the APRS map and iGate; "" = middle of the grid square
     // Modules (0.35.0): what the operator chose to use. Off = hidden on the page and never started; settings are kept.
     char modules[128];     ///< "wspr,ft8,fst4,cw,rtty,aprs,spots,sched,ag,amp,antennas" (any of them, comma separated)
     bool setup_done;       ///< the first-start setup page was finished (false on a new install)
 };
 /// Every module name, in page order.
-#define CONFIG_MODULES "wspr,ft8,fst4,cw,rtty,aprs,spots,sched,ag,amp,antennas"
+#define CONFIG_MODULES "wspr,ft8,fst4,cw,rtty,aprs,spots,sched,ag,amp,antennas,kiwi"
 /// True if module m ("cw") is switched on in c.
 bool config_module_on(const struct config *c, const char *m);
 

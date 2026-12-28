@@ -13,6 +13,7 @@ const MODS = [
   ["sched", "Schedule", "Switch band plans by the clock, or by sunrise and sunset."],
   ["ag", "Antenna Genius", "Let OctoSkim pick 4O3A Antenna Genius antennas for its bands."],
   ["amp", "Amplifier", "Set the amplifier's band per time slot, for a receive antenna that goes through the amp."],
+  ["kiwi", "Web-888", "A Web-888 or KiwiSDR receiver as extra bands next to the Flex, or on its own."],
   ["antennas", "Antennas", "Name your antennas and the bands each one hears; warns before a band goes on an antenna that can't hear it."],
 ];
 let modsOn = new Set(["wspr", "ft8"]);
@@ -47,6 +48,7 @@ function applyModules() {
   const sb = document.querySelector(`#setNav [data-sec="${setSec}"]`);
   if (sb && sb.classList.contains("modoff")) showSec("modules");
   if (typeof updateBandCount === "function") updateBandCount(); // the matrix hides modes of switched-off modules
+  if (typeof kiwiModRows === "function") kiwiModRows();
   if (cfg && typeof refreshBandsLock === "function") { renderPlanNote(); refreshBandsLock(); } // the Schedule module on or off
   if (cfg && typeof renderSlotsAll === "function" && typeof sched !== "undefined" && sched.length) renderSlotsAll(); // amp drop-down, antenna names
 }
