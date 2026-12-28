@@ -70,7 +70,7 @@ async function saveSched(extra) {
 }
 const saveSchedSoon = () => { clearTimeout(schedSaveTimer); $("schedSaved").textContent = "Unsaved…"; schedSaveTimer = setTimeout(saveSched, 700); };
 
-function renderSchedAll() { renderSchedTop(); renderTimeline(); renderSlots(); renderPlanNote(); refreshBandsLock(); if (!$("tab-sched").classList.contains("hidden")) renderCompare(); }
+function renderSchedAll() { renderSchedTop(); renderTimeline(); renderSlots(); renderPlanNote(); refreshBandsLock(); }
 
 function renderSchedTop() {
   const sc = schedSun || {}, on = !!(cfg && cfg.sched_on), manage = !!(cfg && cfg.manage_slices);
@@ -615,11 +615,14 @@ async function renderCompare(force) {
     try { cmpData = await (await fetch("/api/compare")).json(); } catch (e) { cmpData = null; }
   }
   const c = (cmpData && cmpData.compare) || [];
-  $("cmpCard").classList.toggle("hidden", !c.length && !(cmpData && cmpData.merged));
+  // Shown once a WSPR band runs on two receivers (side by side, or the Flex and a Web-888), before data arrives too
+  const wb = ((state && state.slices) || []).filter(s => (s.mode || modeOfFreq(s.dial_mhz)) === "WSPR").map(s => bandOf(s.dial_mhz));
+  const twice = wb.some((b, i) => wb.indexOf(b) !== i);
+  $("cmpCard").classList.toggle("hidden", !c.length && !(cmpData && cmpData.merged) && !twice);
   $("cmpBody").innerHTML = c.length ? `<table class="res"><thead><tr><th>Band</th><th>Antennas</th><th>Stations</th><th>Heard on both</th><th>Only on one</th><th>SNR on both</th><th>Same slot</th></tr></thead><tbody>` +
     c.map(x => `<tr><td>${esc(x.band)} m</td><td>${esc(x.a)} / ${esc(x.b)}</td><td>${x.stations_a} / ${x.stations_b}</td><td>${x.both}</td><td>${x.only_a} / ${x.only_b}</td>
       <td>${x.both ? `${x.diff > 0 ? esc(x.a) + " +" + x.diff : x.diff < 0 ? esc(x.b) + " +" + (-x.diff) : "even"} dB` : "–"}</td><td>${x.same_slot ? `${x.same_slot} spots, ${x.same_diff > 0 ? esc(x.a) + " +" + x.same_diff : x.same_diff < 0 ? esc(x.b) + " +" + (-x.same_diff) : "even"} dB` : "–"}</td></tr>`).join("") + `</tbody></table>`
-    : `<p class="sub">No band has run on two antennas in the last hour.</p>`;
+    : `<p class="sub">No station heard on two receivers of one band yet. It fills in over the next few WSPR slots.</p>`;
   $("cmpMerged").textContent = cmpData && cmpData.merged ? `${cmpData.merged} duplicate WSPR spot${cmpData.merged === 1 ? "" : "s"} merged (the better copy went to WSPRnet).` : "";
 }
 async function runPlan(i) {

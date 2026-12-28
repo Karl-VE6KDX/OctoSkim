@@ -108,7 +108,7 @@ async function pollState() {
     renderHeader();
     if (typeof renderGs === "function") renderGs();
     { const pg = Object.entries(s.preamp || {}); $("rfgNow").textContent = pg.length ? "Now: " + pg.map(([a, g]) => `${a} ${g > 0 ? "+" : ""}${g} dB`).join(", ") + "." : ""; }
-    if (!$("tab-bands").classList.contains("hidden")) renderCards();
+    if (!$("tab-bands").classList.contains("hidden")) { renderCards(); renderCompare(); } // compare: every 30 s at most
     if (s.last_id < lastId) { decodes = []; lastId = 0; } // history cleared
     if (s.last_id > lastId) pollDecodes();
   } catch (e) {
@@ -203,7 +203,7 @@ function renderHeader() {
   const sunKey = sc ? [sc.sunrise, sc.sunset, sc.plan, sc.on].join("|") : "";
   const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#tab-sched") && /INPUT|SELECT/.test(document.activeElement.tagName);
   if (sunKey !== lastSunKey && !editing) { lastSunKey = sunKey; renderSchedAll(); }
-  else if (!$("tab-sched").classList.contains("hidden")) { renderSchedTop(); renderTimeline(); renderCompare(); } // compare: every 30 s at most
+  else if (!$("tab-sched").classList.contains("hidden")) { renderSchedTop(); renderTimeline(); } // compare: every 30 s at most
   const tn = s.telnet;
   $("pillTn").classList.toggle("hidden", !tn || !tn.enabled);
   if (tn && tn.enabled) {
