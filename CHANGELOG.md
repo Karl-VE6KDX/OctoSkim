@@ -6,6 +6,14 @@ Bump the last number for fixes and the middle one for new features.
 
 ## 0.39.1 (not released yet)
 
+- **Web-888 page** across the top, next to Status and Settings, when the Web-888 module is on: address, password, how to use it, the band and mode grid, the receiver's own figures, the channels now and the Flex frequency check, with its own Save. It was a section hidden in Settings. Status keeps a one-line summary with a link.
+- **Flex and Web-888, just the Flex, or just the Web-888**: the first question of the first-start setup ("What do you have?"), also under Settings > Radio and on the Web-888 page. Just a Web-888 skips the Flex steps in the setup and hides the Flex's parts: the Flex settings, Bands and slices, Schedule, APRS, Antennas, Amplifier and Antenna Genius, and on the Status page the radio health and radio clock. The server also leaves the schedule, APRS, amplifier and Antenna Genius off in that case.
+- **FST4W and FST4 from the Web-888** on 630 m and 2200 m: two new rows in the Web-888's grid (FST4 module on). Decoded from the same channel as WSPR, with the periods set for the Flex's 630/2200 m (else FST4W-120 and FST4-60). FST4W goes to WSPRnet, FST4 to PSKReporter, both tagged Web-888 on the FT8/FT4/FST4 and WSPR pages. Kiwi letters `F` (FST4W) and `S` (FST4) in `kiwi_ch`.
+- Web-888: the channel count is read from the receiver (its /status page: 12 on a Web-888, 4 or 8 on a KiwiSDR) and OctoSkim never plans more channels than that. The Web-888 page also shows how many channels others use, and the receiver's GPS satellites, fixes a minute and software version (read once a minute).
+- Fix: "IQ arriving" for a Web-888 channel showed 470-2800 % on the first look after a start (it divided every frame since the channel started by a few seconds). It now starts counting at the first look; the Console shows it too (it showed "IQ lost –").
+- Fix: the Console's CW spot list for a band mixed the Flex's and the Web-888's spots. CW and RTTY spots now carry their receiver; the CW and RTTY pages tag the Web-888's.
+- Fix: just a Web-888, the Console opened on "Nothing running" instead of the first Web-888 channel, and showed an empty SLICES list.
+- tools/kiwisim: answers /status (`--channels 12`, `--others N` channels used by others, `--gps-good`, `--fixes-min`), and `--fst4-dir` plays FST4-60 recordings on 630/2200 m.
 - Help: all 20 screenshots retaken on 0.39.0 (simulated FLEX-6700 next to a simulated Web-888), plus three new ones: Settings > Web-888, the Status page's Web-888 card and the Console on a Web-888 channel.
 - Help: the Console-on-an-FT8-slice picture now shows. The help builder skipped image names with a digit in them (`console_ft8`).
 - tools/kiwisim: `--ft8-dir` and `--wspr-dir` play your own FT8 and WSPR recordings, and `--demo` adds several CW stations.

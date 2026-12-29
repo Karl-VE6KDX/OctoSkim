@@ -570,7 +570,7 @@ static bool run_once(struct kiwi_ch *c) {
             const char *v;
             if ((v = strstr(m, "badp="))) {
                 const int bp = atoi(v + 5);
-                if (bp == 1) set_note(c, "the receiver refused the password (Settings > Web-888)"), fatal = true;
+                if (bp == 1) set_note(c, "the receiver refused the password (Web-888 page)"), fatal = true;
                 else if (bp == 3) set_note(c, "the receiver doesn't allow connections from this computer's address"), fatal = true;
                 else if (bp == 5)
                     set_note(c, "the receiver allows one connection per computer: set Admin > Network > \"Prevent multiple "

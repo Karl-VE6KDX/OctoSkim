@@ -2207,7 +2207,7 @@ static bool run_kiwi_only(void) {
     state_set_radio("Web-888", cfg->kiwi_host);
     const int n = add_kiwi_channels(0, 0, false);
     if (!nkplan) {
-        state_set_run(RS_ERROR, "No Web-888 bands chosen. Pick some under Settings > Web-888.");
+        state_set_run(RS_ERROR, "No Web-888 bands chosen. Tick some on the Web-888 page.");
         return false;
     }
     atomic_store(&g.nch, n);
