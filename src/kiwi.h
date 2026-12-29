@@ -24,6 +24,7 @@ struct channel;
 struct kiwi_plan {
     char band[8];        ///< "20"
     bool w, f8, f4, cw, rtty;
+    bool fw, fs;         ///< FST4W and FST4 (630 and 2200 m only, letters F and S; 0.39.1)
     bool check;          ///< FT8 here only to measure the Flex's frequency error against: not reported
     double wmhz;         ///< WSPR dial frequency on this band (0 = none known)
 };
@@ -60,6 +61,8 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
 void kiwi_stop(void);
 /// Channels running now.
 int kiwi_count(void);
+/// The receiver's channel count from its /status page (0 = not known yet); *in_use = channels in use then (all users).
+int kiwi_channels(int *in_use);
 
 /// "kiwi":{...} for /api/status: address, rate and each channel's state.
 void kiwi_json(struct jbuf *j);

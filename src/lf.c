@@ -36,6 +36,7 @@
 #include "flex_api.h"
 #include "httpd.h"
 #include "iq.h"
+#include "kiwi.h"
 #include "scp.h"
 #include "json.h"
 #include "platform.h"
@@ -199,7 +200,7 @@ static void lf_handle(struct lfjob *j, const struct fst4_result *res, int nres) 
                 .band = band, .mode = "FST4", .slot = j->slot, .freq_mhz = rf, .audio_hz = (int) lround(x->audio_hz),
                 .snr_db = x->snr_db, .dt_s = x->dt_s, .text = x->msg, .call = call, .grid = grid, .cq = cq,
             };
-            on_ftx_decode(&d, NULL); // FT8/FT4 page, panadapter spot, PSKReporter
+            on_ftx_decode(&d, c->kiwi ? KIWI_USER : NULL); // FT8/FT4 page, panadapter spot, PSKReporter
         }
     }
     fflush(stdout);
@@ -239,19 +240,8 @@ void *fst4_main(void *arg) {
     return NULL;
 }
 
-/// Sets up FST4 / FST4W on a WSPR slice at 630 or 2200 m from the lf630 / lf2200 settings. Returns false if out of
-/// memory. Logs what the slice decodes.
-bool lf_setup(struct channel *c, int64_t dial_hz) {
-    const double mhz = dial_hz / 1e6;
-    const char *v = NULL, *band = NULL;
-    if (mhz > 0.40 && mhz < 0.50) v = g.run_cfg.lf630, band = "630m";
-    else if (mhz > 0.13 && mhz < 0.14) v = g.run_cfg.lf2200, band = "2200m";
-    if (!v) return true;
-    bool w;
-    int f4, f4w;
-    if (config_lf_parse(v, &w, &f4, &f4w) != 0) return true;
-    if (!fst4_available()) f4 = f4w = 0, w = true;
-    if (!w && !f4 && !f4w) w = true; // nothing ticked but the slice is open: WSPR, as before 0.26
+/// FST4 every f4 s and FST4W every f4w s (0 = off) on channel c, WSPR too if w. False if out of memory.
+static bool lf_jobs(struct channel *c, const char *band, double mhz, bool w, int f4, int f4w) {
     c->no_wspr = !w;
     const int per[2] = {f4, f4w};
     char what[64] = "";
@@ -274,8 +264,36 @@ bool lf_setup(struct channel *c, int64_t dial_hz) {
         char nm[16];
         snprintf(what + strlen(what), sizeof(what) - strlen(what), "%s%s", what[0] ? ", " : "", lf_name(j, nm, sizeof(nm)));
     }
-    fprintf(stderr, "[slice %c] %s (%.4f MHz): decoding %s\n", c->letter, band, mhz, what[0] ? what : "nothing");
+    fprintf(stderr, "[%s] %s (%.4f MHz): decoding %s\n", chan_name(c), band, mhz, what[0] ? what : "nothing");
     return true;
+}
+
+/// Sets up FST4 / FST4W on a WSPR slice at 630 or 2200 m from the lf630 / lf2200 settings. Returns false if out of
+/// memory. Logs what the slice decodes.
+bool lf_setup(struct channel *c, int64_t dial_hz) {
+    const double mhz = dial_hz / 1e6;
+    const char *v = NULL, *band = NULL;
+    if (mhz > 0.40 && mhz < 0.50) v = g.run_cfg.lf630, band = "630m";
+    else if (mhz > 0.13 && mhz < 0.14) v = g.run_cfg.lf2200, band = "2200m";
+    if (!v) return true;
+    bool w;
+    int f4, f4w;
+    if (config_lf_parse(v, &w, &f4, &f4w) != 0) return true;
+    if (!fst4_available()) f4 = f4w = 0, w = true;
+    if (!w && !f4 && !f4w) w = true; // nothing ticked but the slice is open: WSPR, as before 0.26
+    return lf_jobs(c, band, mhz, w, f4, f4w);
+}
+
+bool lf_setup_kiwi(struct channel *c, bool w, bool fs, bool fw) {
+    const double mhz = atomic_load(&c->dial_hz) / 1e6;
+    const bool b630 = mhz > 0.40 && mhz < 0.50;
+    if (!b630 && !(mhz > 0.13 && mhz < 0.14)) return true;
+    // The periods the Flex's band uses (Settings > Bands and slices), else WSJT-X's usual FST4-60 and FST4W-120.
+    bool cw;
+    int f4 = 0, f4w = 0;
+    if (config_lf_parse(b630 ? g.run_cfg.lf630 : g.run_cfg.lf2200, &cw, &f4, &f4w) != 0) f4 = f4w = 0;
+    if (!fst4_available()) fs = fw = false;
+    return lf_jobs(c, b630 ? "630m" : "2200m", mhz, w || (!fs && !fw), fs ? (f4 ? f4 : 60) : 0, fw ? (f4w ? f4w : 120) : 0);
 }
 
 void lf_free(struct channel *c) {

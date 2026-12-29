@@ -364,7 +364,11 @@ function renderCards() {
     const peak = Math.max(1, ...bars);
     const spark = bars.map((n, i) => `<i style="height:${n ? Math.max(8, 100 * n / peak) : 3}%" class="${n ? "" : "z"}" title="${hhmm(slot0 + i * 120)}: ${n} decode${n === 1 ? "" : "s"}"></i>`).join("");
     const lf = LF_KEYS[band] && cfg ? lfParse(cfg[LF_KEYS[band]]) : null;
-    const modeTag = lf ? [lf.w && "WSPR", lf.fw && "FST4W-" + lf.fw, lf.f && "FST4-" + lf.f].filter(Boolean).join(" + ") : "WSPR";
+    let modeTag = lf ? [lf.w && "WSPR", lf.fw && "FST4W-" + lf.fw, lf.f && "FST4-" + lf.f].filter(Boolean).join(" + ") : "WSPR";
+    if (/^Web-888/.test(s.src || "") && LF_KEYS[band] && cfg) { // a Web-888 channel's own modes (kiwi_ch letters W, F, S; 0.39.1)
+      const m = ((cfg.kiwi_ch || "").split(",").map(t => t.trim().split(":")).find(t => t[0].replace(/m$/, "") + "m" === band) || [])[1] || "W";
+      modeTag = [/W/i.test(m) && "WSPR", /F/i.test(m) && "FST4W-" + ((lf && lf.fw) || 120), /S/i.test(m) && "FST4-" + ((lf && lf.f) || 60)].filter(Boolean).join(" + ") || "WSPR";
+    }
     return `<div class="card cxc">
       ${cardTop({ letter: s.src ? (/^Web-888/.test(s.src) ? "888" : "IQ") : s.letter, iq: !!s.src, band, mode: modeTag, mhz: s.dial_mhz, ok: !!s.audio, fill: s.last_fill ?? null,
         tot: `${calls} station${calls === 1 ? "" : "s"}`,

@@ -541,6 +541,7 @@ static void note_call(struct cw_band *b, struct signal *sg, const char *call_in,
     sp.known = known;
     sp.t = t;
     snprintf(sp.text, sizeof(sp.text), "%s", context);
+    snprintf(sp.rx, sizeof(sp.rx), "%s", b->rx);
     spot_store(&sp);
     fprintf(stderr, "[cw %sm] %.2f kHz %s%s %d dB %d WPM: %s\n", b->band, sp.freq_mhz * 1000, call, sp.cq ? " (CQ)" : "",
             sp.snr_db, sp.wpm, context);
@@ -1083,6 +1084,7 @@ void cw_json(struct jbuf *j, int max_spots) {
         jbuf_kv_bool(j, "cq", sp->cq);
         jbuf_kv_bool(j, "known", sp->known);
         jbuf_kv_str(j, "text", sp->text);
+        if (sp->rx[0]) jbuf_kv_str(j, "rx", sp->rx);
         jbuf_item_end(j);
     }
     jbuf_raw(j, "]");

@@ -10,7 +10,7 @@ Each channel carries, timed by the PC clock as a real receiver's would be:
   - FT8, played from tests/data/ft8/*.wav every 15 s, on the band's FT8 dial,
   - a CW station (25 WPM "CQ TEST W1AW W1AW") 30 % of the channel width below the centre.
 
-  python3 tools/kiwisim/kiwisim.py [--port 8073] [--rate 12000|24000|36000] [--password pw] [--channels 13]
+  python3 tools/kiwisim/kiwisim.py [--port 8073] [--rate 12000|24000|36000] [--password pw] [--channels 12] [--others 0]
 """
 import argparse, base64, urllib.parse, glob, hashlib, os, socket, struct, threading, time, wave
 import numpy as np
@@ -19,7 +19,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8073)
 ap.add_argument("--rate", type=int, default=12000, choices=[12000, 24000, 36000])
 ap.add_argument("--password", default="")
-ap.add_argument("--channels", type=int, default=13)
+ap.add_argument("--channels", type=int, default=12)
+ap.add_argument("--others", type=int, default=0, help="channels other programs use (shown on /status and taken from the free ones)")
+ap.add_argument("--gps-good", type=int, default=7)
+ap.add_argument("--fixes-min", type=int, default=40)
 ap.add_argument("--drop-after", type=float, default=0, help="close each connection after this many seconds (reconnect test)")
 ap.add_argument("--wspr-db", type=float, default=-12, help="WSPR SNR in 2500 Hz")
 ap.add_argument("--ft8-dir", default="", help="play these 15 s FT8 recordings (12 kHz WAV) instead of tests/data/ft8")
@@ -148,13 +151,18 @@ def client(c, addr, num):
     lines = req.decode(errors="replace").split("\r\n")
     path = lines[0].split()[1] if len(lines[0].split()) > 1 else ""
     key = next((l.split(":", 1)[1].strip() for l in lines if l.lower().startswith("sec-websocket-key")), "")
+    if path == "/status":  # the receiver's status page, as a private Web-888 answers it (users_max = its channels)
+        with lock:
+            body = ("status=private\noffline=no\nname=kiwisim\nusers=%d\nusers_max=%d\npreempt=0\ngps_good=%d\nfixes=1234\n"
+                    "fixes_min=%d\nsw_version=Web888_v2026.1106\n" % (busy[0] + args.others, args.channels, args.gps_good, args.fixes_min))
+        c.sendall(("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)).encode()); c.close(); return
     if not path.endswith("/SND") or not key:
         c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); c.close(); return
     acc = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
     c.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
     send = lambda s: c.sendall(frame(2, ("MSG " + s).encode()))  # a Web-888 sends its MSG lines as binary frames
     with lock:
-        if busy[0] >= args.channels:
+        if busy[0] + args.others >= args.channels:
             send("too_busy=%d" % args.channels); time.sleep(0.5); c.close(); return
         busy[0] += 1
     state = {"freq": None, "le": False, "quit": False, "authed": False}

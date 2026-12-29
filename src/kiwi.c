@@ -116,7 +116,10 @@ int kiwi_parse(const char *spec, double wspr60_mhz, struct kiwi_plan *out, int m
         if (!dials[di].ft4) p->f4 = false;
         p->wmhz = dials[di].wspr;
         if (!strcmp(p->band, "60") && wspr60_mhz > 5.0) p->wmhz = wspr60_mhz;
-        if (!p->w && !p->f8 && !p->f4 && !p->cw && !p->rtty) continue;
+        const bool lf = !strcmp(p->band, "630") || !strcmp(p->band, "2200");
+        p->fw = lf && (strchr(m, 'F') || strchr(m, 'f'));
+        p->fs = lf && (strchr(m, 'S') || strchr(m, 's'));
+        if (!p->w && !p->f8 && !p->f4 && !p->cw && !p->rtty && !p->fw && !p->fs) continue;
         n++;
     }
     return n;
@@ -127,13 +130,14 @@ double kiwi_centre(const struct kiwi_plan *p, int rate, char *left, size_t leftl
     const int di = dial_index(p->band);
     double lo = 1e9, hi = -1e9;
     if (left && leftlen) left[0] = '\0';
-    struct { bool want; double a, b; const char *name; } seg[3] = {
-        {p->w && p->wmhz > 0, p->wmhz + 0.0014, p->wmhz + 0.0016, "WSPR"},
+    struct { bool want; double a, b; const char *name; } seg[4] = {
+        {(p->w || p->fw) && p->wmhz > 0, p->wmhz + 0.0014, p->wmhz + 0.0016, "WSPR"}, // FST4W shares the WSPR segment
+        {p->fs && p->wmhz > 0, p->wmhz + 0.0002, p->wmhz + 0.0029, "FST4"},
         // the same reach ftx_band_start_skip() asks for: the dial and 3.2 kHz above it, inside the channel
         {p->f8 && di >= 0, di >= 0 ? dials[di].ft8 - 0.0001 : 0, di >= 0 ? dials[di].ft8 + 0.0033 : 0, "FT8"},
         {p->f4 && di >= 0, di >= 0 ? dials[di].ft4 - 0.0001 : 0, di >= 0 ? dials[di].ft4 + 0.0033 : 0, "FT4"},
     };
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 4; ++k) {
         if (!seg[k].want) continue;
         const double nlo = fmin(lo, seg[k].a), nhi = fmax(hi, seg[k].b);
         if (nhi - nlo <= 2 * half + 1e-9) lo = nlo, hi = nhi;
@@ -352,6 +356,62 @@ static void set_note(struct kiwi_ch *c, const char *fmt, ...) {
 
 static void sleep_while_running(int seconds) {
     for (int i = 0; i < seconds * 4 && atomic_load(&running); ++i) sleep_ms(250);
+}
+
+// ---------- the receiver's own status page (0.39.1) ----------
+// GET /status gives "key=value" lines (RaspSDR/server rx/rx_server_ajax.cpp, AJAX_STATUS): users_max is the channel
+// count (12 on Karl's Web-888; fewer when a public receiver keeps some for password users), users how many are in use,
+// gps_good the satellites in use, fixes_min the GPS fixes in the last minute.
+static struct { int chans, users, gps_good, fixes_min; char sw[24]; double t; } kst;
+static pthread_t st_thr;
+static bool st_started;
+
+static bool status_fetch(const char *h, int port) {
+    const int fd = tcp_connect(h, port, 4000);
+    if (fd < 0) return false;
+    char req[256];
+    snprintf(req, sizeof(req), "GET /status HTTP/1.0\r\nHost: %s:%d\r\nUser-Agent: OctoSkim\r\n\r\n", h, port);
+    char buf[4096];
+    size_t n = 0;
+    if (send_all(fd, req, strlen(req)))
+        for (long r; n < sizeof(buf) - 1 && (r = (long) recv(fd, buf + n, sizeof(buf) - 1 - n, 0)) > 0;) n += (size_t) r;
+    sock_close(fd);
+    buf[n] = '\0';
+    const char *body = strstr(buf, "\r\n\r\n");
+    if (!body || !strstr(buf, " 200")) return false;
+    int chans = 0, users = -1, gg = -1, fm = -1;
+    char sw[24] = "";
+    for (const char *l = body + 4; *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : l + strlen(l)) {
+        if (!strncmp(l, "users_max=", 10)) chans = atoi(l + 10);
+        else if (!strncmp(l, "users=", 6)) users = atoi(l + 6);
+        else if (!strncmp(l, "gps_good=", 9)) gg = atoi(l + 9);
+        else if (!strncmp(l, "fixes_min=", 10)) fm = atoi(l + 10);
+        else if (!strncmp(l, "sw_version=", 11)) snprintf(sw, sizeof(sw), "%.*s", (int) strcspn(l + 11, "\r\n"), l + 11);
+    }
+    if (chans <= 0 || chans > 64) return false;
+    pthread_mutex_lock(&lock);
+    kst.chans = chans, kst.users = users, kst.gps_good = gg, kst.fixes_min = fm, kst.t = now_s();
+    snprintf(kst.sw, sizeof(kst.sw), "%s", sw);
+    pthread_mutex_unlock(&lock);
+    return true;
+}
+
+/// Reads /status once a minute while the channels run (GPS and the channels in use change).
+static void *status_main(void *arg) {
+    (void) arg;
+    while (atomic_load(&running)) {
+        status_fetch(k_host, k_port);
+        sleep_while_running(60);
+    }
+    return NULL;
+}
+
+int kiwi_channels(int *in_use) {
+    pthread_mutex_lock(&lock);
+    const int n = kst.chans;
+    if (in_use) *in_use = kst.users;
+    pthread_mutex_unlock(&lock);
+    return n;
 }
 
 // ---------- frequency check (0.39.0) ----------
@@ -652,6 +712,7 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
     fc_n = fc_head = 0;
     memset(fc_kiwi, 0, sizeof(fc_kiwi)), memset(fc_flex, 0, sizeof(fc_flex));
     pthread_mutex_unlock(&fc_lock);
+    tick_t = 0; // the next look starts counting the new channels' IQ afresh
     atomic_store(&running, true);
     for (int i = 0; i < n; ++i) {
         struct kiwi_ch *c = &chs[i];
@@ -664,6 +725,7 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
         if (i < n - 1) sleep_ms(1500); // the receiver sets channels up one at a time, slowly on a Web-888
     }
     atomic_store(&nchs, n);
+    st_started = pthread_create(&st_thr, NULL, status_main, NULL) == 0;
     fprintf(stderr, "[web-888] %d channel(s) on %s port %d\n", n, k_host, k_port);
 }
 
@@ -677,21 +739,48 @@ void kiwi_stop(void) {
     }
     for (int i = 0; i < n; ++i)
         if (chs[i].started) pthread_join(chs[i].thr, NULL), chs[i].started = false;
+    if (st_started) pthread_join(st_thr, NULL), st_started = false;
     atomic_store(&nchs, 0);
     fprintf(stderr, "[web-888] stopped\n");
 }
 
 int kiwi_count(void) { return atomic_load(&nchs); }
 
+/// Measured IQ rate and level of every channel over the time since the last look (the Status page and the Console
+/// poll every few seconds; either one keeps it going).
+static void kiwi_measure(void) {
+    static pthread_mutex_t mlock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mlock);
+    const int n = atomic_load(&nchs);
+    const double t = now_s();
+    const double span = tick_t > 0 ? t - tick_t : 0;
+    for (int i = 0; i < n; ++i) {
+        struct kiwi_ch *c = &chs[i];
+        const uint64_t fr = atomic_load(&c->frames);
+        if (span == 0) atomic_store(&c->frames_prev, fr); // first look: count from now, not from the channel's start
+        if (span >= 5) {
+            atomic_store(&c->meas_rate, (int64_t) ((double) (fr - atomic_load(&c->frames_prev)) / span));
+            atomic_store(&c->frames_prev, fr);
+            pthread_mutex_lock(&lock);
+            if (c->pwr_n > 0) atomic_store(&c->level_cdb, (int32_t) lround(1000.0 * log10(c->pwr_sum / (double) c->pwr_n + 1e-20)));
+            c->pwr_sum = 0, c->pwr_n = 0;
+            pthread_mutex_unlock(&lock);
+        }
+    }
+    if (span >= 5 || tick_t == 0) tick_t = t;
+    pthread_mutex_unlock(&mlock);
+}
+
 void kiwi_wf_json(struct jbuf *j) {
     jbuf_key(j, "kw");
     jbuf_raw(j, "[");
+    kiwi_measure();
     const int n = atomic_load(&nchs);
     for (int i = 0; i < n; ++i) {
         const struct kiwi_ch *c = &chs[i];
         char modes[48];
-        snprintf(modes, sizeof(modes), "%s%s%s%s%s", c->p.cw ? "CW " : "", c->p.rtty ? "RTTY " : "", c->p.w ? "WSPR " : "",
-                 c->p.f8 ? "FT8 " : "", c->p.f4 ? "FT4 " : "");
+        snprintf(modes, sizeof(modes), "%s%s%s%s%s%s%s", c->p.cw ? "CW " : "", c->p.rtty ? "RTTY " : "", c->p.w ? "WSPR " : "",
+                 c->p.fw ? "FST4W " : "", c->p.fs ? "FST4 " : "", c->p.f8 ? "FT8 " : "", c->p.f4 ? "FT4 " : "");
         if (modes[0]) modes[strlen(modes) - 1] = 0;
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", c->p.band);
@@ -699,6 +788,7 @@ void kiwi_wf_json(struct jbuf *j) {
         jbuf_kv_int(j, "rate_set", atomic_load(&c->rate));
         jbuf_kv_str(j, "modes", modes);
         jbuf_kv_bool(j, "check", c->p.check);
+        jbuf_kv_int(j, "rate_measured", atomic_load(&c->meas_rate)); // the Console's "IQ arriving" (0.39.1)
         const char l[2] = {c->wch ? c->wch->letter : 0, 0};
         jbuf_kv_str(j, "letter", l);
         jbuf_item_end(j);
@@ -740,21 +830,20 @@ void kiwi_json(struct jbuf *j) {
     const int n = atomic_load(&nchs);
     jbuf_kv_str(j, "host", n ? k_host : "");
     jbuf_kv_int(j, "port", k_port);
+    pthread_mutex_lock(&lock);
+    if (kst.chans) { // from the receiver's /status page (0.39.1)
+        jbuf_kv_int(j, "rx_chans", kst.chans);
+        if (kst.users >= 0) jbuf_kv_int(j, "users", kst.users);
+        if (kst.gps_good >= 0) jbuf_kv_int(j, "gps_good", kst.gps_good);
+        if (kst.fixes_min >= 0) jbuf_kv_int(j, "fixes_min", kst.fixes_min);
+        if (kst.sw[0]) jbuf_kv_str(j, "sw", kst.sw);
+    }
+    pthread_mutex_unlock(&lock);
     jbuf_key(j, "channels");
     jbuf_raw(j, "[");
-    const double t = now_s();
-    const double span = tick_t > 0 ? t - tick_t : 0;
+    kiwi_measure();
     for (int i = 0; i < n; ++i) {
         struct kiwi_ch *c = &chs[i];
-        const uint64_t fr = atomic_load(&c->frames);
-        if (span >= 5) { // measured rate and level over the time since the last call (the page polls every few s)
-            atomic_store(&c->meas_rate, (int64_t) ((double) (fr - atomic_load(&c->frames_prev)) / span));
-            atomic_store(&c->frames_prev, fr);
-            pthread_mutex_lock(&lock);
-            if (c->pwr_n > 0) atomic_store(&c->level_cdb, (int32_t) lround(1000.0 * log10(c->pwr_sum / (double) c->pwr_n + 1e-20)));
-            c->pwr_sum = 0, c->pwr_n = 0;
-            pthread_mutex_unlock(&lock);
-        }
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", c->p.band);
         jbuf_kv_str(j, "state", state_names[atomic_load(&c->state)]);
@@ -766,7 +855,9 @@ void kiwi_json(struct jbuf *j) {
         char modes[64] = "";
 #ifdef HAVE_CW
         const char *fd = ftx_band_describe(atomic_load(&c->ftx));
-        snprintf(modes, sizeof(modes), "%s%s%s%s%s%s", c->wch && c->wch->ddc ? "WSPR " : "", fd && strstr(fd, "FT8") ? "FT8 " : "",
+        const bool wl = c->wch && c->wch->ddc;
+        snprintf(modes, sizeof(modes), "%s%s%s%s%s%s%s%s", wl && !c->wch->no_wspr ? "WSPR " : "",
+                 wl && c->wch->lf[1].period ? "FST4W " : "", wl && c->wch->lf[0].period ? "FST4 " : "", fd && strstr(fd, "FT8") ? "FT8 " : "",
                  fd && strstr(fd, "FT4") ? "FT4 " : "", atomic_load(&c->cw) ? "CW " : "", atomic_load(&c->rtty) ? "RTTY " : "",
                  c->p.check ? "(frequency check) " : "");
 #endif
@@ -779,8 +870,6 @@ void kiwi_json(struct jbuf *j) {
         jbuf_kv_int(j, "reconnects", c->reconnects);
         jbuf_item_end(j);
     }
-    if (span >= 5) tick_t = t;
-    if (tick_t == 0) tick_t = t;
     jbuf_raw(j, "]");
     pthread_mutex_lock(&fc_lock);
     if (fc_n) {
@@ -807,10 +896,14 @@ void kiwi_json(struct jbuf *j) {
 int kiwi_probe(const char *host, const char *password, char *note, size_t nlen) {
     static char last[128];
     static int last_rate;
-    if (last_rate && !strcmp(last, host)) return last_rate;
     char h[128];
     int port;
     parse_host(host, h, sizeof(h), &port);
+    pthread_mutex_lock(&lock);
+    kst.chans = 0; // another receiver, or this one changed
+    pthread_mutex_unlock(&lock);
+    status_fetch(h, port);
+    if (last_rate && !strcmp(last, host)) return last_rate;
     char tmp[160] = "";
     const int fd = ws_open(h, port, tmp, sizeof(tmp));
     if (fd < 0) {
@@ -860,14 +953,15 @@ int kiwi_split(const struct kiwi_plan *in, int nin, int rate, struct kiwi_plan *
     for (int i = 0; i < nin; ++i) {
         const struct kiwi_plan *p = &in[i];
         struct kiwi_plan cur = *p;
-        cur.w = cur.f8 = cur.f4 = cur.cw = cur.rtty = false;
+        cur.w = cur.f8 = cur.f4 = cur.cw = cur.rtty = cur.fw = cur.fs = false;
         bool have = false;
-        // WSPR, FT8, FT4: as many in one channel as fit, then another channel.
+        // WSPR (with FST4W and FST4 on 630/2200 m, which share its audio), FT8, FT4: as many in one channel as fit,
+        // then another channel.
         for (int m = 0; m < 3; ++m) {
-            const bool want = m == 0 ? p->w : m == 1 ? p->f8 : p->f4;
+            const bool want = m == 0 ? p->w || p->fw || p->fs : m == 1 ? p->f8 : p->f4;
             if (!want) continue;
             struct kiwi_plan t = cur;
-            if (m == 0) t.w = true;
+            if (m == 0) t.w = p->w, t.fw = p->fw, t.fs = p->fs;
             else if (m == 1) t.f8 = true;
             else t.f4 = true;
             char left[48];
@@ -876,7 +970,8 @@ int kiwi_split(const struct kiwi_plan *in, int nin, int rate, struct kiwi_plan *
             else {
                 KS_ADD(cur);
                 cur = *p;
-                cur.w = m == 0, cur.f8 = m == 1, cur.f4 = m == 2, cur.cw = cur.rtty = false;
+                cur.w = m == 0 && p->w, cur.fw = m == 0 && p->fw, cur.fs = m == 0 && p->fs;
+                cur.f8 = m == 1, cur.f4 = m == 2, cur.cw = cur.rtty = false;
             }
         }
         // CW and RTTY ride along where the channel reaches their segment, else get one of their own.
@@ -894,7 +989,7 @@ int kiwi_split(const struct kiwi_plan *in, int nin, int rate, struct kiwi_plan *
         if (have) KS_ADD(cur);
         if (cw || rt) {
             struct kiwi_plan t = *p;
-            t.w = t.f8 = t.f4 = false;
+            t.w = t.f8 = t.f4 = t.fw = t.fs = false;
             t.cw = cw, t.rtty = rt;
 #ifdef HAVE_CW
             if (cw && rt) { // one channel for both if it reaches the RTTY segment from the bottom of CW

@@ -28,6 +28,7 @@ struct cw_spot {
     bool known;        ///< in the Super Check Partial list
     int64_t t;         ///< UNIX seconds
     char text[72];     ///< what was copied around the call
+    char rx[12];       ///< "" = the Flex, "Web-888" (0.39.1: the Console lists each receiver's own)
 };
 
 typedef void (*cw_spot_cb)(const struct cw_spot *sp, void *user);

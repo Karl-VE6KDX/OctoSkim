@@ -274,8 +274,9 @@ function agMapGuard(e) {
 
 // ---------- Web-888 / KiwiSDR (0.39.0) ----------
 const KBANDS = ["2200", "630", "160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"];
-const KMODES = [["W", "WSPR", "wspr"], ["8", "FT8", "ft8"], ["4", "FT4", "ft8"], ["C", "CW", "cw"], ["R", "RTTY", "rtty"]];
-const kiwiHas = (b, m) => !((m === "8" && ["2200", "630"].includes(b)) || (m === "4" && ["2200", "630", "160", "60"].includes(b)));
+// F = FST4W, S = FST4: 630 and 2200 m only, from the same channel as WSPR (0.39.1)
+const KMODES = [["W", "WSPR", "wspr"], ["F", "FST4W", "wspr"], ["S", "FST4", "wspr"], ["8", "FT8", "ft8"], ["4", "FT4", "ft8"], ["C", "CW", "cw"], ["R", "RTTY", "rtty"]];
+const kiwiHas = (b, m) => "FS".includes(m) ? ["2200", "630"].includes(b) : !((m === "8" && ["2200", "630"].includes(b)) || (m === "4" && ["2200", "630", "160", "60"].includes(b)));
 let kiwiPassClear = false;
 function kiwiLoad() {
   if (!$("kiwiMx")) return;
