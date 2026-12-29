@@ -28,9 +28,12 @@ ap.add_argument("--wspr-db", type=float, default=-12, help="WSPR SNR in 2500 Hz"
 ap.add_argument("--ft8-dir", default="", help="play these 15 s FT8 recordings (12 kHz WAV) instead of tests/data/ft8")
 ap.add_argument("--wspr-dir", default="", help="play these 2-minute WSPR slot recordings (12 kHz WAV, 1400-1600 Hz) instead of one made-up station (12 kHz IQ only)")
 ap.add_argument("--fst4-dir", default="", help="play these 60 s FST4-60 recordings (12 kHz WAV, audio from the WSPR dial) on 630 and 2200 m (12 kHz IQ only)")
+ap.add_argument("--true-rate", type=float, default=0, help="send the IQ at this real rate while still announcing --rate (a 36 kHz Web-888 sends 36923 a second)")
+ap.add_argument("--band-tag", action="store_true", help="the made-up WSPR station sends a power that names its band (2200 m 0 dBm, 630 m 3, 160 m 7, ... 6 m 40), to check that each band's spots carry the right band")
 ap.add_argument("--demo", action="store_true", help="several CW stations instead of one (for screenshots)")
 args = ap.parse_args()
 RATE = args.rate
+TRUE = args.true_rate or RATE
 
 WSPR = {"2200": .1360, "630": .4742, "160": 1.8366, "80": 3.5686, "60": 5.3647, "40": 7.0386, "30": 10.1387, "20": 14.0956,
         "17": 18.1046, "15": 21.0946, "12": 24.9246, "10": 28.1246, "6": 50.293}
@@ -69,6 +72,8 @@ def wspr_symbols(call, grid, dbm):
     return [SYNC[k] + 2 * out[k] for k in range(162)]
 
 WSYM = np.array(wspr_symbols("K1ABC", "FN42", 37))
+DBM = [0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50]
+WSYMB = {b: np.array(wspr_symbols("K1ABC", "FN42", DBM[i])) for i, b in enumerate(WSPR)}
 
 # ---- FT8: the test recordings, made analytic (12 kHz) ----
 FT8WAV = []
@@ -215,10 +220,10 @@ def client(c, addr, num):
                 noise = 10 ** (-60 / 20)  # about -60 dBFS
                 w_amp = noise * np.sqrt(2 * 2500 / RATE * 10 ** (args.wspr_db / 10)) if abs(w_off) < RATE * 0.47 else 0
                 print("[%d] band %sm: WSPR at %+.0f Hz%s, FT8 %s, CW at %+.0f Hz" % (num, band, w_off, "" if w_amp else " (outside)", "%+.0f Hz" % f8_off if ft8 else "outside", cw_off), flush=True)
-            due = t0 + (n0 + FR) / RATE
+            due = t0 + (n0 + FR) / TRUE
             d = due - time.time()
             if d > 0: time.sleep(d)
-            t = t0 + (n0 + np.arange(FR)) / RATE
+            t = t0 + (n0 + np.arange(FR)) / TRUE
             x = (rng.normal(0, noise, FR) + 1j * rng.normal(0, noise, FR))
             if w_amp and WSPRWAV and RATE == 12000:
                 k = (int(t[0] // 120) + num) % len(WSPRWAV); i0 = (np.mod(t, 120.0) * 12000).astype(int) % (120 * 12000)
@@ -227,8 +232,8 @@ def client(c, addr, num):
                 ts = np.mod(t, 120.0) - 1.0
                 on = (ts >= 0) & (ts < 162 * 8192 / 12000)
                 sym = np.clip((ts * 12000 / 8192).astype(int), 0, 161)
-                fr = w_off + (WSYM[sym] - 1.5) * 12000 / 8192
-                ph = ph_w + np.cumsum(2 * np.pi * fr / RATE); ph_w = ph[-1] % (2 * np.pi)
+                fr = w_off + ((WSYMB[band] if args.band_tag else WSYM)[sym] - 1.5) * 12000 / 8192
+                ph = ph_w + np.cumsum(2 * np.pi * fr / TRUE); ph_w = ph[-1] % (2 * np.pi)
                 x = x + on * w_amp * np.exp(1j * ph)
             if FST4WAV and RATE == 12000 and band in ("630", "2200") and abs(w_off) < RATE * 0.47:
                 k = int(t[0] // 60) % len(FST4WAV); i0 = (np.mod(t, 60.0) * 12000).astype(int) % (60 * 12000)
