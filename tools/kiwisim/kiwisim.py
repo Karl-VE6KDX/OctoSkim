@@ -27,6 +27,7 @@ ap.add_argument("--drop-after", type=float, default=0, help="close each connecti
 ap.add_argument("--wspr-db", type=float, default=-12, help="WSPR SNR in 2500 Hz")
 ap.add_argument("--ft8-dir", default="", help="play these 15 s FT8 recordings (12 kHz WAV) instead of tests/data/ft8")
 ap.add_argument("--wspr-dir", default="", help="play these 2-minute WSPR slot recordings (12 kHz WAV, 1400-1600 Hz) instead of one made-up station (12 kHz IQ only)")
+ap.add_argument("--fst4-dir", default="", help="play these 60 s FST4-60 recordings (12 kHz WAV, audio from the WSPR dial) on 630 and 2200 m (12 kHz IQ only)")
 ap.add_argument("--demo", action="store_true", help="several CW stations instead of one (for screenshots)")
 args = ap.parse_args()
 RATE = args.rate
@@ -89,6 +90,16 @@ for p in sorted(glob.glob(os.path.join(args.wspr_dir, "*.wav"))) if args.wspr_di
     a = np.pad(a[:n], (0, max(0, n - len(a))))  # a WSJT-X slot recording starts at the even minute
     s = np.fft.fft(a); s[n // 2 + 1:] = 0; s[1:n // 2] *= 2
     WSPRWAV.append(np.fft.ifft(s))
+
+# FST4-60 periods (--fst4-dir), analytic at 12 kHz: audio 0 Hz = the WSPR dial (as WSJT-X records them)
+FST4WAV = []
+for p in sorted(glob.glob(os.path.join(args.fst4_dir, "*.wav"))) if args.fst4_dir else []:
+    with wave.open(p) as w:
+        a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+    n = 60 * 12000
+    a = np.pad(a[:n], (0, max(0, n - len(a))))
+    s = np.fft.fft(a); s[n // 2 + 1:] = 0; s[1:n // 2] *= 2
+    FST4WAV.append(np.fft.ifft(s))
 
 # --demo: several CW stations at different speeds (call, offset as a fraction of the rate, WPM, level)
 CWDEMO = [("CQ TEST K3LR K3LR TEST", -0.30, 28, 20), ("CQ CQ DE VE7CC VE7CC K", -0.27, 22, 8), ("TEST N6RO N6RO", -0.24, 32, 12),
@@ -219,6 +230,9 @@ def client(c, addr, num):
                 fr = w_off + (WSYM[sym] - 1.5) * 12000 / 8192
                 ph = ph_w + np.cumsum(2 * np.pi * fr / RATE); ph_w = ph[-1] % (2 * np.pi)
                 x = x + on * w_amp * np.exp(1j * ph)
+            if FST4WAV and RATE == 12000 and band in ("630", "2200") and abs(w_off) < RATE * 0.47:
+                k = int(t[0] // 60) % len(FST4WAV); i0 = (np.mod(t, 60.0) * 12000).astype(int) % (60 * 12000)
+                x = x + FST4WAV[k][i0] * np.exp(2j * np.pi * (w_off - 1500.0) * t) * noise * 150
             if ft8:
                 i15 = np.mod(t, 15.0); k = (np.floor(t / 15.0).astype(int)) % len(ft8)
                 idx = np.clip((i15 * RATE).astype(int), 0, 15 * RATE - 1)

@@ -186,7 +186,7 @@ function renderFtCards() {
     const m = /(?:Slice (\w)|Web-888), ([\d.]+) MHz, (FST4-\d+)/.exec(b.modes) || [];
     const lfs = (state ? state.slices : []).find(x => rx ? x.src === "Web-888 " + b.band + "m" : x.letter === m[1] && !x.src); // same channel as the band's WSPR
     cards.push([(m[2] ? +m[2] : 300 / parseFloat(b.band)) + (rx ? 0.001 : 0), `<div class="card cxc">
-      ${cardTop({ letter: rx ? "888" : m[1] || "?", iq: !!rx, band: b.band + "m", mode: m[3] || "FST4", mhz: m[2] ? +m[2] : 0, ok: lfs ? !!lfs.audio : true, fill: lfs ? lfs.last_fill ?? null : undefined, tot: st.newest ? st.n + " last period" : "", detail: rx ? "Web-888 · same channel as WSPR" : "Same slice as WSPR" })}
+      ${cardTop({ letter: rx ? "888" : m[1] || "?", iq: !!rx, band: b.band + "m", mode: m[3] || "FST4", mhz: m[2] ? +m[2] : 0, ok: lfs ? !!lfs.audio : true, fill: lfs ? lfs.last_fill ?? null : undefined, tot: st.newest ? st.n + " last period" : "", detail: rx ? "Web-888, with WSPR" : "Same slice as WSPR" })}
       ${spark(hist(b.band, "FST4", rx))}
       <div class="kv">${kvStats(st).replace("Last cycle", "Last period").replace("waiting for the first cycle", "waiting for the first period")}${hourRows(hist(b.band, "FST4", rx))}
         <span>Messages</span><span>${link}</span>

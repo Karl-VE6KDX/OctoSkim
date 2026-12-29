@@ -14,7 +14,12 @@ document.querySelectorAll("#wsprSub button").forEach(b => b.addEventListener("cl
 }));
 document.querySelectorAll("#mainNav button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("#mainNav button").forEach(x => x.classList.toggle("active", x === b));
-  for (const t of ["console", "cw", "rtty", "aprs", "spots", "sched", "status", "settings"]) $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab);
+  // The Web-888 page (0.39.1) is the Settings form showing only its Web-888 section, without the side menu
+  const page = b.dataset.tab === "kiwi" ? "settings" : b.dataset.tab;
+  for (const t of ["console", "cw", "rtty", "aprs", "spots", "sched", "status", "settings"]) $("tab-" + t).classList.toggle("hidden", t !== page);
+  $("tab-settings").classList.toggle("kiwiTab", b.dataset.tab === "kiwi");
+  if (b.dataset.tab === "kiwi") showSec("kiwi", true);
+  else if (b.dataset.tab === "settings") showSec(setSec);
   document.body.classList.toggle("cxOn", b.dataset.tab === "console");
   if (b.dataset.tab === "sched") renderSchedAll();
   showWsprSub(b.dataset.tab === "wspr");
@@ -31,6 +36,7 @@ document.querySelectorAll("#mainNav button").forEach(b => b.addEventListener("cl
 }));
 /// Opens a page ("status", "settings/report", ...): used by the header pills and links marked data-go.
 function goTo(where) {
+  if (where === "settings/kiwi") where = "kiwi"; // its own page since 0.39.1
   const [tab, sec] = where.split("/");
   if (sec) showSec(sec);
   const b = document.querySelector(`#mainNav button[data-tab="${tab}"]`);
@@ -44,6 +50,7 @@ document.addEventListener("click", e => {
 function route() {
   let h = location.hash.slice(1);
   if (!h && localStorage.getItem("startPage") === "console") h = "console";
+  if (h === "settings/kiwi") h = "kiwi";
   if (h.startsWith("settings/")) { showSec(h.slice(9)); h = "settings"; }
   if (h === "decodes" || h === "bands") { wsprSub = h; h = "wspr"; }
   if (h === "ftbands") { ftSub = "bands"; h = "ft8"; }
@@ -76,6 +83,7 @@ async function checkControl() {
   document.querySelectorAll("#form input, #form select").forEach(el => el.disabled = !canControl);
   $("remote_control").disabled = !isLocal;
   $("viewOnly").classList.toggle("hidden", canControl);
+  $("tab-settings").classList.toggle("viewonly", !canControl); // the Web-888 page then shows its channels only
   // password (0.28.0): set/remove only here on the PC; other devices get a "forget" link once they've logged in
   pwOn = !!w.password;
   if (pwOn && !w.authed) localStorage.removeItem("fsToken"); // password changed since this device logged in

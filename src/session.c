@@ -2037,7 +2037,7 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
     struct kiwi_plan p[KIWI_MAX];
     const int np = kiwi_parse(cfg->kiwi_ch, config_wspr60(cfg), p, KIWI_MAX);
     const bool m_w = config_module_on(cfg, "wspr"), m_ft = config_module_on(cfg, "ft8");
-    const bool m_cw = cfg->cw_decode, m_rt = cfg->rtty, m_lf = m_w && fst4_available();
+    const bool m_cw = cfg->cw_decode, m_rt = cfg->rtty, m_lf = config_module_on(cfg, "fst4") && fst4_available();
     for (int j = 0; j < np; ++j) {
         struct kiwi_plan *k = &p[j];
         k->w = k->w && m_w, k->f8 = k->f8 && m_ft, k->f4 = k->f4 && m_ft, k->cw = k->cw && m_cw, k->rtty = k->rtty && m_rt;

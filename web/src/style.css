@@ -499,6 +499,11 @@ table.agt tr.agon td:nth-child(2) { color: var(--ok); font-weight: 600; }
   /* ---- ease of use (0.35.0) ---- */
   a { color: #79b8ff; } a:visited { color: #b392f0; }
   .modoff { display: none !important; }
+  /* the Web-888 page (0.39.1): the Settings form with only its Web-888 section, no side menu */
+  #tab-settings.kiwiTab .setwrap { grid-template-columns: minmax(0, 840px); }
+  #tab-settings.kiwiTab #setNav { display: none; }
+  #tab-settings.kiwiTab.viewonly fieldset[data-sec="kiwi"] > .row { display: none; }
+  .rigpick { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
   .linkbtn { background: none; border: 0; padding: 0 2px; color: #79b8ff; cursor: pointer; font: inherit; text-decoration: underline; }
   .morebtn { font-size: 12px; }
   .intro { color: var(--muted); font-size: 13px; margin: 0 0 10px; max-width: 980px; line-height: 1.45; }

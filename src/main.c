@@ -702,6 +702,10 @@ struct config config_effective(const struct config *in) {
     if (!config_module_on(in, "amp")) c.amp_mhz = 0;
     if (!config_module_on(in, "kiwi")) c.kiwi_host[0] = 0;
     if (!c.kiwi_host[0]) c.kiwi_only = false;
+    if (c.kiwi_only) { // just the Web-888 (0.39.1): nothing that needs the Flex runs
+        c.sched_on = false, c.ag = false, c.amp_mhz = 0;
+        c.aprs = false, c.aprs_hf = 0, c.igate = false;
+    }
     return c;
 }
 

@@ -43,7 +43,7 @@ function cxIqFor() { return cxView && cxView.k === "i" ? cxIq[cxView.i] : cxView
 // Which receiver a decode, CW band or WSPR spot belongs to: a Web-888 channel shows only its own (0.39.0)
 const cxSameRx = (x, q) => (x.rx || "") === (q.rx || "");
 // A Flex IQ stream counts lost packets; a Web-888 channel the IQ arriving against its rate (0.39.1)
-const cxIqStat = q => q.kiwi ? ["IQ arriving", q.rate_set && q.rate_measured > 0 ? (q.rate_measured / q.rate_set * 100).toFixed(1) + "%" : "measuring..."] : ["IQ lost, per min", q.lost_per_min ?? "–"];
+const cxIqStat = q => q.kiwi ? ["IQ arriving", q.rate_set && q.rate_measured > 0 ? Math.min(100, q.rate_measured / q.rate_set * 100).toFixed(1) + "%" : "measuring..."] : ["IQ lost, per min", q.lost_per_min ?? "–"];
 const cxKwLetters = () => cxKw.map(k => k.letter).filter(Boolean);
 const cxWsprOfIq = (d, q) => q.kiwi ? d.slice === q.letter : !cxCh.some(c => c.letter === d.slice) && !cxKwLetters().includes(d.slice);
 const cxBandNum = mhz => bandOf(mhz).replace(/m$/, "");
@@ -246,7 +246,7 @@ function cxDrawOverlay() {
   const c = $("cxOv"), ctx = c.getContext("2d"), W = c.width, H = c.height;
   ctx.clearRect(0, 0, W, H);
   $("cxEmpty").classList.toggle("hidden", !!(cxMeta && cxMeta.on && cxLines.length));
-  $("cxEmpty").textContent = !cxView ? (cxCh.length || cxIq.length ? "Pick a slice or IQ stream on the left." : "Nothing running: press Start.")
+  $("cxEmpty").textContent = !cxView ? (cxCh.length || cxIq.length || cxKw.length ? "Pick a slice or IQ stream on the left." : "Nothing running: press Start.")
     : cxView.k === "s" ? "Waiting for audio from this slice…" : "Waiting for IQ from this stream…";
   if (!cxMeta || !cxLines.length) return;
   const t0 = cxLines[0].t, lps = cxMeta.lps || 10, kind = cxKind();
@@ -271,8 +271,9 @@ function cxDrawOverlay() {
 
 function cxRenderRail() {
   const sl = state && state.slices ? state.slices : [];
-  let h = '<div class="cxRl">SLICES</div>';
-  if (!cxCh.length) h += '<div class="cxR2" style="padding:4px">No slices running.</div>';
+  const noFlex = state && state.radio_version === "Web-888"; // just the Web-888 (0.39.1): no slices heading
+  let h = noFlex && !cxCh.length ? "" : '<div class="cxRl">SLICES</div>';
+  if (!cxCh.length && !noFlex) h += '<div class="cxR2" style="padding:4px">No slices running.</div>';
   for (const c of cxCh) {
     const s = sl.find(x => x.letter === c.letter) || {};
     const on = cxView && cxView.k === "s" && cxView.i === c.i;
@@ -289,7 +290,7 @@ function cxRenderRail() {
     });
   }
   if (cxKw.length) { // Web-888 channels (0.39.0)
-    h += '<div class="cxRl" style="margin-top:6px">WEB-888</div>';
+    h += `<div class="cxRl"${h ? ' style="margin-top:6px"' : ""}>WEB-888</div>`;
     cxKw.forEach((q, i) => {
       const on = cxView && cxView.k === "w" && cxView.i === i, half = q.rate_set * 0.45 / 1e6;
       h += `<button class="cxSl${on ? " on" : ""}" data-k="w" data-i="${i}"><span class="cxFl iq">888</span><span class="cxSi"><span class="cxR1"><b>${esc(q.band)}m</b><span class="f">${q.rate_set ? (q.centre_mhz - half).toFixed(3) + "–" + (q.centre_mhz + half).toFixed(3) : "connecting"}</span></span>` +
@@ -450,7 +451,7 @@ async function cxPoll() {
     if ($("cxRail").dataset.k !== chKey) { $("cxRail").dataset.k = chKey; cxRenderRail(); }
     const valid = v && (v.k === "s" ? cxCh.some(c => c.i === v.i) : v.k === "w" ? v.i < cxKw.length : v.i < cxIq.length);
     if (!valid) {
-      const nv = cxCh.length ? { k: "s", i: cxCh[0].i } : cxIq.length ? { k: "i", i: 0 } : null;
+      const nv = cxCh.length ? { k: "s", i: cxCh[0].i } : cxIq.length ? { k: "i", i: 0 } : cxKw.length ? { k: "w", i: 0 } : null;
       if (nv && JSON.stringify(nv) !== JSON.stringify(v)) { cxBusy = false; cxSetView(nv); return; }
     }
     const w = r.wf;

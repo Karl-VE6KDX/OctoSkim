@@ -67,9 +67,10 @@
   <button data-tab="cw" data-mod="cw">CW</button>
   <button data-tab="rtty" data-mod="rtty">RTTY</button>
   <button data-tab="ft8" data-mod="ft8 fst4" id="tabFt">FT8/FT4</button>
-  <button data-tab="aprs" data-mod="aprs">APRS</button>
+  <button data-tab="aprs" data-mod="aprs" class="flexonly">APRS</button>
   <button data-tab="spots" data-mod="spots">Spots</button>
-  <button data-tab="sched" data-mod="sched">Schedule</button>
+  <button data-tab="sched" data-mod="sched" class="flexonly">Schedule</button>
+  <button data-tab="kiwi" data-mod="kiwi">Web-888</button>
   <button data-tab="status">Status</button>
   <button data-tab="settings">Settings</button>
   <a class="navlink" href="/help" target="_blank" rel="noopener" title="Open the OctoSkim guide in a new tab">Help</a>
@@ -340,15 +341,14 @@
       <button type="button" data-sec="radio">Radio<small>Address, how OctoSkim uses it</small></button>
       <button type="button" data-sec="station">Your station<small>Call, grid, position</small></button>
       <button type="button" data-sec="modules">Modules<small>What OctoSkim does</small></button>
-      <button type="button" data-sec="bands">Bands and slices<small>What OctoSkim skims</small></button>
+      <button type="button" data-sec="bands" class="flexonly">Bands and slices<small>What OctoSkim skims</small></button>
       <button type="button" data-sec="report">Reporting<small>WSPRnet, PSKReporter, feeds</small></button>
       <button type="button" data-sec="cw" data-mod="cw rtty">CW and RTTY<small>Wide IQ streams</small></button>
       <button type="button" data-sec="spots" data-mod="spots">Spots and log<small>DX clusters, ADIF, LoTW</small></button>
-      <button type="button" data-sec="aprs" data-mod="aprs">APRS<small>2 m, HF, map, iGate</small></button>
-      <button type="button" data-sec="ants" data-mod="antennas">Antennas<small>Names, bands each one hears</small></button>
-      <button type="button" data-sec="amp" data-mod="amp">Amplifier<small>Band data for the amp</small></button>
-      <button type="button" data-sec="ag" data-mod="ag">Antenna Genius<small>4O3A antenna switch</small></button>
-      <button type="button" data-sec="kiwi" data-mod="kiwi">Web-888<small>Or a KiwiSDR: more bands</small></button>
+      <button type="button" data-sec="aprs" data-mod="aprs" class="flexonly">APRS<small>2 m, HF, map, iGate</small></button>
+      <button type="button" data-sec="ants" data-mod="antennas" class="flexonly">Antennas<small>Names, bands each one hears</small></button>
+      <button type="button" data-sec="amp" data-mod="amp" class="flexonly">Amplifier<small>Band data for the amp</small></button>
+      <button type="button" data-sec="ag" data-mod="ag" class="flexonly">Antenna Genius<small>4O3A antenna switch</small></button>
       <button type="button" data-sec="look">Appearance<small>Start page, times</small></button>
       <button type="button" data-sec="access">Start-up and devices<small>Auto start, phones, password</small></button>
       <button type="button" data-sec="perf">Performance<small>Decoding depth, older PCs</small></button>
@@ -357,11 +357,16 @@
     <form class="settings" id="form" autocomplete="off">
       <fieldset data-sec="radio">
         <legend>Radio</legend>
-        <div class="row"><label for="host">Radio IP address</label><input id="host" name="host" placeholder="192.168.1.50">
+        <div class="row"><label>Receivers</label><div class="rigpick">
+          <label class="chk"><input type="radio" name="rig" value="both"> Flex and Web-888</label>
+          <label class="chk"><input type="radio" name="rig" value="flex"> Just the Flex</label>
+          <label class="chk"><input type="radio" name="rig" value="kiwi"> Just the Web-888</label></div></div>
+        <div class="row kiwionly"><span></span><div class="hint">No Flex: the Web-888 (or a KiwiSDR) does all the skimming. Its address, bands and modes are on the <a href="#kiwi" data-go="kiwi">Web-888</a> page. Pages for Flex-only parts (slices, Schedule, APRS, antennas, amplifier, Antenna Genius) are hidden.</div></div>
+        <div class="row flexonly"><label for="host">Radio IP address</label><input id="host" name="host" placeholder="192.168.1.50">
           <div class="hint" id="found"></div></div>
-        <div class="row"><label for="stationIn">SmartSDR station</label><input id="stationIn" name="station" placeholder="VE6KDX">
+        <div class="row flexonly"><label for="stationIn">SmartSDR station</label><input id="stationIn" name="station" placeholder="VE6KDX">
           <div class="hint">The station name SmartSDR shows. Empty = the first one found.</div></div>
-        <div class="row"><label style="align-self:flex-start;padding-top:2px">How OctoSkim uses the radio</label>
+        <div class="row flexonly"><label style="align-self:flex-start;padding-top:2px">How OctoSkim uses the radio</label>
           <div class="usemode">
             <label class="chk"><input type="radio" name="usemode" value="own" id="uOwn"><span><b>OctoSkim runs the radio</b>
               <span class="hint">SmartSDR can be off. OctoSkim signs in as its own station, opens a slice for each band you tick under Bands and slices, and closes them on Stop. The first Start closes every slice already open on the radio, so don't use the radio for anything else meanwhile.</span></span></label>
@@ -388,10 +393,10 @@
         <legend>Modules</legend>
         <p class="hint" style="margin:0 0 10px">Pick what you want OctoSkim to do. A module you switch off disappears from the pages and Settings, and never starts, so it uses no CPU, memory or radio. Its settings are kept for when you switch it back on.</p>
         <div class="modgrid" id="modGrid"></div>
-        <div class="row" style="margin-top:12px"><span></span><div><button type="button" id="btnSetupAgain">Run the setup again</button> <span class="hint">The short first-start setup: radio, your station, how OctoSkim uses the radio, and modules.</span></div></div>
+        <div class="row" style="margin-top:12px"><span></span><div><button type="button" id="btnSetupAgain">Run the setup again</button> <span class="hint">The short first-start setup: what you have (Flex, Web-888 or both), the addresses, your station, how OctoSkim uses the radio, and modules.</span></div></div>
       </fieldset>
 
-      <fieldset data-sec="bands">
+      <fieldset data-sec="bands" class="flexonly">
         <legend>Bands and slices</legend>
         <div class="plannote hidden" id="planNote"></div>
         <div class="radio hidden">
@@ -442,13 +447,14 @@
 
       <fieldset data-sec="cw" data-mod="cw rtty">
         <legend>CW and RTTY skimmers</legend>
-          <div class="plannote hidden" id="cwSchedNote">The schedule is on, so its time slots pick the CW bands too (the CW mode in each set's matrix). <button type="button" class="small" data-go="sched">Edit on the Schedule page</button></div>
-          <div class="row"><span></span><div class="hint" style="margin-top:0">Each band ticked here opens one wide DAX IQ stream (no extra slice) and decodes every CW signal in it. <b>This loads the radio:</b> with 8 slices running, IQ streams can make a 6700 drop audio, and WSPR slices then stop decoding. Up to 4 bands; none = off.</div></div>
-          <div class="row"><label>Bands to skim</label><div><input type="hidden" id="cw_bands"><div class="bands cwgrid" id="cwGrid"></div><div class="count" id="cwCount" style="margin-top:6px"></div><div class="count" id="cwWarn" style="margin-top:4px;color:var(--warn)"></div></div></div>
-          <div class="row"><label for="iq_rate">IQ stream width</label><select id="iq_rate"><option value="192000">192 kHz</option><option value="96000">96 kHz</option><option value="48000">48 kHz</option><option value="24000">24 kHz</option></select></div>
-          <div class="row"><span></span><div class="hint">96 kHz covers the CW segment of every band from 160 to 10 m. Use 192 kHz only with 4 slices or fewer.</div></div>
-          <div class="row" data-mod="rtty"><span></span><div class="hint">RTTY (module on) is decoded on these same streams: 20 m 14.0775-14.150, 40 m 7.025-7.100, 80 m 3.570-3.650 MHz and so on, as far as the stream reaches. At 96 kHz most of each RTTY sub-band is covered; 192 kHz covers all of it.</div></div>
-          <div class="row"><span></span><label class="chk"><input type="checkbox" id="ftx"> Also decode FT8 and FT4 inside these streams (skipped where a slice already does)</label></div>
+          <div class="plannote hidden flexonly" id="cwSchedNote">The schedule is on, so its time slots pick the CW bands too (the CW mode in each set's matrix). <button type="button" class="small" data-go="sched">Edit on the Schedule page</button></div>
+          <div class="row flexonly"><span></span><div class="hint" style="margin-top:0">Each band ticked here opens one wide DAX IQ stream (no extra slice) and decodes every CW signal in it. <b>This loads the radio:</b> with 8 slices running, IQ streams can make a 6700 drop audio, and WSPR slices then stop decoding. Up to 4 bands; none = off.</div></div>
+          <div class="row flexonly"><label>Bands to skim</label><div><input type="hidden" id="cw_bands"><div class="bands cwgrid" id="cwGrid"></div><div class="count" id="cwCount" style="margin-top:6px"></div><div class="count" id="cwWarn" style="margin-top:4px;color:var(--warn)"></div></div></div>
+          <div class="row flexonly"><label for="iq_rate">IQ stream width</label><select id="iq_rate"><option value="192000">192 kHz</option><option value="96000">96 kHz</option><option value="48000">48 kHz</option><option value="24000">24 kHz</option></select></div>
+          <div class="row flexonly"><span></span><div class="hint">96 kHz covers the CW segment of every band from 160 to 10 m. Use 192 kHz only with 4 slices or fewer.</div></div>
+          <div class="row flexonly" data-mod="rtty"><span></span><div class="hint">RTTY (module on) is decoded on these same streams: 20 m 14.0775-14.150, 40 m 7.025-7.100, 80 m 3.570-3.650 MHz and so on, as far as the stream reaches. At 96 kHz most of each RTTY sub-band is covered; 192 kHz covers all of it.</div></div>
+          <div class="row flexonly"><span></span><label class="chk"><input type="checkbox" id="ftx"> Also decode FT8 and FT4 inside these streams (skipped where a slice already does)</label></div>
+          <div class="row kiwionly"><span></span><div class="hint" style="margin-top:0">The Web-888's CW and RTTY bands are ticked on the <a href="#kiwi" data-go="kiwi">Web-888</a> page.</div></div>
           <div class="row"><span></span><label class="chk"><input type="checkbox" id="scp"> Check CW and RTTY calls against the Super Check Partial list (downloaded weekly)</label></div>
       </fieldset>
 
@@ -469,7 +475,7 @@
         <div class="row"><span></span><div class="hint">In N1MM Logger+: Config > Configure Ports > Broadcast Data, tick Contacts and add this PC with this port (127.0.0.1:12060 on the same PC). New contacts count straight away.</div></div>
       </fieldset>
 
-      <fieldset data-sec="aprs" data-mod="aprs">
+      <fieldset data-sec="aprs" data-mod="aprs" class="flexonly">
         <legend>APRS (2 m and HF)</legend>
         <div class="row"><span></span><label class="chk"><input type="checkbox" id="aprs"> Decode APRS on 2 m (opens one FM slice)</label></div>
         <div class="row"><label for="aprs_mhz">Frequency</label><select id="aprs_mhz"><option value="144.390">144.390 MHz (North America)</option><option value="144.800">144.800 MHz (Europe, Africa, Russia)</option><option value="145.175">145.175 MHz (Australia)</option><option value="144.575">144.575 MHz (New Zealand)</option><option value="144.640">144.640 MHz (China)</option><option value="144.660">144.660 MHz (Japan)</option><option value="145.570">145.570 MHz (Brazil)</option><option value="144.930">144.930 MHz (Argentina)</option></select></div>
@@ -485,20 +491,20 @@
         <div class="row"><span></span><div class="hint">The usual SSID for an iGate is -10 (blank uses your call with -10). The passcode is worked out from the call. Packets that came from the internet, or that ask not to be gated (NOGATE, RFONLY), stay here. Nothing from the internet is ever sent on the air. iGate changes don't restart skimming.</div></div>
       </fieldset>
 
-      <fieldset data-sec="ants" data-mod="antennas">
+      <fieldset data-sec="ants" data-mod="antennas" class="flexonly">
         <legend>Antennas</legend>
         <div class="hint" style="margin-bottom:8px">Give each radio antenna input a name, tick the bands it hears, and tick "Through the amp" for an input that goes through an amplifier. The names show on the Schedule page. A band an antenna isn't ticked for shows striped there and asks before you use it; a band that can't get through the amplifier shows a red warning.</div>
         <div id="antRows" class="antrows"></div>
       </fieldset>
 
-      <fieldset data-sec="amp" data-mod="amp">
+      <fieldset data-sec="amp" data-mod="amp" class="flexonly">
         <legend>Amplifier</legend>
         <div class="row"><label for="amp_mhz">Band data follows</label><select id="amp_mhz"></select></div>
         <div class="row"><span></span><div class="hint">For an amplifier that picks its band from the radio's band data (USB cables set to "TX Slice", for example an SPE or ACOM). A receive antenna that goes through the amp only hears the band the amp is set to. OctoSkim makes this band's slice the transmit slice, so the amp follows it. OctoSkim never transmits. "No TX slice" leaves the radio to report any band. Each time slot on the Schedule page can pick its own amp band, and changes this one when it starts; a slot left at "leave as is" keeps the band the amp already has.</div></div>
         <div class="row"><span></span><div class="hint" id="ampNow"></div></div>
       </fieldset>
 
-      <fieldset data-sec="ag" data-mod="ag">
+      <fieldset data-sec="ag" data-mod="ag" class="flexonly">
         <legend>Antenna Genius</legend>
         <div class="row"><span></span><label class="chk"><input type="checkbox" id="ag"> Let OctoSkim pick Antenna Genius antennas for the bands it skims</label></div>
         <div class="row"><label for="ag_host">Antenna Genius address</label><input id="ag_host" placeholder="found on the network" style="width:180px"></div>
@@ -513,12 +519,16 @@
         <div class="row"><label for="kiwi_host">Receiver address</label><input id="kiwi_host" placeholder="192.168.0.40" style="width:180px">
           <div class="hint">The address you open its web page with. Port 8073 unless you add another (192.168.0.40:8074).</div></div>
         <div class="row"><label for="kiwi_pass">User password</label><div class="pwrow"><input type="password" id="kiwi_pass" autocomplete="new-password" placeholder="none" style="width:180px"><button type="button" id="kiwiPassClear" class="hidden">Remove</button></div></div>
-        <div class="row"><label for="kiwi_only">Use it</label><select id="kiwi_only"><option value="0">Next to the Flex, for more bands</option><option value="1">On its own (no Flex)</option></select></div>
-        <div class="row"><span></span><label class="chk"><input type="checkbox" id="kiwi_skip"> Leave modes the Flex already skims on a band to the Flex (saves Web-888 channels)</label></div>
-        <div class="row"><span></span><div class="hint">Unticked, a band both have is skimmed on both, so you can compare the antennas and receivers (Antenna comparison card under the WSPR band cards). WSPRnet and PSKReporter still get one report per station.</div></div>
-        <div class="row"><span></span><label class="chk"><input type="checkbox" id="kiwi_cal"> Check the Flex's frequency against the Web-888 (its clock is GPS-corrected)</label></div>
+        <div class="row"><label>Use it</label><div class="rigpick">
+          <label class="chk"><input type="radio" name="rigK" value="both"> Next to the Flex</label>
+          <label class="chk"><input type="radio" name="rigK" value="kiwi"> On its own (no Flex)</label>
+          <label class="chk"><input type="radio" name="rigK" value="flex"> Not at all (just the Flex)</label></div>
+          <select id="kiwi_only" class="hidden" tabindex="-1" aria-hidden="true"><option value="0">0</option><option value="1">1</option></select></div>
+        <div class="row bothonly"><span></span><label class="chk"><input type="checkbox" id="kiwi_skip"> Leave modes the Flex already skims on a band to the Flex (saves Web-888 channels)</label></div>
+        <div class="row bothonly"><span></span><div class="hint">Unticked, a band both have is skimmed on both, so you can compare the antennas and receivers (Antenna comparison card under the WSPR band cards). WSPRnet and PSKReporter still get one report per station.</div></div>
+        <div class="row bothonly"><span></span><label class="chk"><input type="checkbox" id="kiwi_cal"> Check the Flex's frequency against the Web-888 (its clock is GPS-corrected)</label></div>
         <div class="row"><label>Bands and modes</label><div class="kmxwrap"><table class="kmx" id="kiwiMx"></table><div class="sub" id="kiwiCount"></div></div></div>
-        <div class="row"><span></span><div class="hint">Each receiver channel covers 12, 24 or 36 kHz (on the Web-888's admin page: Control > Receiver bandwidth; 36 kHz fits the most). OctoSkim puts as many modes of a band in one channel as fit and opens another channel for the rest. Leave a few of the 12 channels free if others listen on the web. On the admin page, Network > "Prevent multiple connections from the same IP address" must be No.</div></div>
+        <div class="row"><span></span><div class="hint">Each receiver channel covers 12, 24 or 36 kHz (on the Web-888's admin page: Control > Receiver bandwidth; 36 kHz fits the most). OctoSkim puts as many modes of a band in one channel as fit and opens another channel for the rest. A Web-888 has 12 channels (a KiwiSDR 4 or 8); OctoSkim reads the count from the receiver. Leave a few free if others listen on the web. On the admin page, Network > "Prevent multiple connections from the same IP address" must be No.</div></div>
         <div id="kiwiLive" class="aglive"></div>
       </fieldset>
 
@@ -581,9 +591,21 @@
     <h3 id="wzTitle">Set up OctoSkim</h3>
     <div class="wzsteps" id="wzSteps"></div>
     <div class="wzpage">
-      <p>OctoSkim decodes WSPR, FT8, FT4, FST4, CW and APRS on your FlexRadio and can report what it hears. Four short steps, and you can change everything later in Settings.</p>
-      <label class="wzl" for="wzHost">Radio address</label><input id="wzHost" placeholder="192.168.1.50">
+      <p>OctoSkim decodes WSPR, FT8, FT4, FST4, CW, RTTY and APRS on a FlexRadio, a Web-888 or a KiwiSDR, and can report what it hears. A few short steps, and you can change everything later in Settings.</p>
+      <label class="wzl">What do you have?</label>
+      <label class="wzopt"><input type="radio" name="wzRig" value="flex"><span><b>A FlexRadio</b><small>OctoSkim skims on the Flex's slices and IQ streams.</small></span></label>
+      <label class="wzopt"><input type="radio" name="wzRig" value="both"><span><b>A FlexRadio and a Web-888</b><small>The Web-888 (or a KiwiSDR) adds bands, or skims the same bands so you can compare antennas.</small></span></label>
+      <label class="wzopt"><input type="radio" name="wzRig" value="kiwi"><span><b>Just a Web-888</b><small>No Flex. The Web-888 or KiwiSDR does all the skimming.</small></span></label>
+    </div>
+    <div class="wzpage hidden">
+      <label class="wzl" for="wzHost">Flex radio address</label><input id="wzHost" placeholder="192.168.1.50">
       <div class="hint" id="wzFound"></div>
+    </div>
+    <div class="wzpage hidden">
+      <label class="wzl" for="wzKHost">Web-888 address</label><input id="wzKHost" placeholder="192.168.0.40">
+      <div class="hint">The address you open its web page with. Port 8073 unless you add another (192.168.0.40:8074).</div>
+      <label class="wzl" for="wzKPass">User password</label><input type="password" id="wzKPass" autocomplete="new-password" placeholder="none">
+      <div class="hint">Only if the receiver asks for one. You pick its bands and modes on the Web-888 page after this setup.</div>
     </div>
     <div class="wzpage hidden">
       <label class="wzl" for="wzCall">Your callsign</label><input id="wzCall" placeholder="VE6KDX" maxlength="12">

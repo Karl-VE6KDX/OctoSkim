@@ -38,7 +38,7 @@ async function pollStatus() {
   const r = st.radio || {}, info = r.info || {}, ver = r.version || {}, rad = r.radio || {}, gps = r.gps || {}, il = r.interlock || {}, h = st.host || {};
   const meters = r.meters || [];
   const health = meters.filter(m => (m.src === "RAD" || m.src === "TX-" || m.src === "AMP") && /^(deg|temp|volts|amps|rpm)/i.test(m.unit || ""));
-  const radioCard = state && state.radio_version === "Web-888" ? `<div class="card scard"><h4>Radio</h4><p class="sub">No Flex in use: OctoSkim is skimming the Web-888 on its own (Settings &gt; Web-888). Its channels are in the Web-888 card below.</p></div>` : `<div class="card scard"><h4>Radio</h4>${kvList([
+  const radioCard = state && state.radio_version === "Web-888" ? `<div class="card scard"><h4>Radio</h4><p class="sub">No Flex in use: OctoSkim is skimming the Web-888 on its own. Its channels, GPS and settings are on the <a href="#kiwi" data-go="kiwi">Web-888</a> page.</p></div>` : `<div class="card scard"><h4>Radio</h4>${kvList([
     ["Model", esc(info.model || state?.radio_model || "")],
     ["Name", esc(rad.nickname || info.name || "")],
     ["Callsign", esc(rad.callsign || info.callsign || "")],
@@ -72,10 +72,12 @@ async function pollStatus() {
     parts.push(worst != null ? `worst audio ${st.worst_audio_minutes >= 60 ? "last hour" : "last " + st.worst_audio_minutes + " min"} ${(+worst).toFixed(1)}%` : "audio: measuring...");
     loadRow = `<div class="loadrow" title="The radio does not report its own CPU load. This is worked out from what it does report: slices and panadapters in use, and whether it still sends all the audio. An overworked radio quietly sends fewer audio packets."><span>Radio load</span><div><b style="color:${col}">${word}</b><div class="sub">${parts.join(" · ")}</div></div></div>`;
   }
-  const healthCard = `<div class="card scard"><h4>Radio health</h4>${loadRow}${health.length ? health.map(meterRow).join("") : `<div class="sub">Waiting for the radio's meters...</div>`}</div>`;
+  const noFlex = state && state.radio_version === "Web-888"; // just the Web-888 (0.39.1): no Flex cards
+  const healthCard = noFlex ? "" : `<div class="card scard"><h4>Radio health</h4>${loadRow}${health.length ? health.map(meterRow).join("") : `<div class="sub">Waiting for the radio's meters...</div>`}</div>`;
   const gpsStatus = gps.status || info.gps || "";
   const gpsPresent = gpsStatus && !/not present/i.test(gpsStatus);
-  const gpsCard = `<div class="card scard"><h4>GPS</h4>${gpsPresent ? kvList([
+  const kg = st.kiwi && st.kiwi.gps_good != null ? st.kiwi : null;
+  const gpsCard = noFlex ? (kg ? `<div class="card scard"><h4>GPS (Web-888)</h4>${kvList([["Satellites", kg.gps_good > 0 ? `${kg.gps_good} in use` : `<span style="color:var(--warn)">none</span>`], ["Fixes", `${kg.fixes_min || 0} a minute`]])}</div>` : "") : `<div class="card scard"><h4>GPS</h4>${gpsPresent ? kvList([
     ["Status", esc(gps.status || info.gps || "")],
     ["Grid", esc(gps.grid || "")],
     ["Position", gps.lat ? esc(`${gps.lat}, ${gps.lon}`) : ""],
@@ -87,7 +89,7 @@ async function pollStatus() {
   const levels = {};
   for (const m of meters) if (m.src === "SLC" && m.nam === "LEVEL" && m.value !== undefined) levels[m.num] = m.value;
   const audio = st.audio || [];
-  const audioCard = `<div class="card scard" style="grid-column: 1 / -1"><h4>OctoSkim's slices</h4>${audio.length ? `<div class="tscroll"><table><thead><tr><th>Slice</th><th>Band</th><th>Mode</th><th>Dial MHz</th><th>Antenna</th><th>DAX</th><th title="Everything the radio hears in the 1300-1700 Hz filter (mostly the band noise), in dBm and S-units: S9 = -73 dBm, 6 dB per S-unit">Level in filter (noise)</th><th>Audio last minute</th><th>Lost on the way</th></tr></thead><tbody>${audio.map(a => {
+  const audioCard = `<div class="card scard" style="grid-column: 1 / -1"><h4>${noFlex ? "Web-888 channels for WSPR and FST4" : "OctoSkim's slices"}</h4>${audio.length ? `<div class="tscroll"><table><thead><tr><th>Slice</th><th>Band</th><th>Mode</th><th>Dial MHz</th><th>Antenna</th><th>DAX</th><th title="Everything the radio hears in the 1300-1700 Hz filter (mostly the band noise), in dBm and S-units: S9 = -73 dBm, 6 dB per S-unit">Level in filter (noise)</th><th>Audio last minute</th><th>Lost on the way</th></tr></thead><tbody>${audio.map(a => {
     const lvl = levels[a.slice];
     const pct = a.per_min >= 0 ? a.per_min / a.expected_per_min * 100 : null;
     return `<tr><td><b>${a.src ? esc(a.src) : esc(a.letter)}</b></td><td>${esc(bandOf(a.dial_mhz))}</td><td>${esc(a.mode || modeOfFreq(a.dial_mhz))}</td><td>${a.dial_mhz.toFixed(4)}</td><td>${esc((a.ant || "–").replace("_", " "))}${a.tx ? ' <span class="sub" title="This slice is the transmit slice">TX</span>' : ""}</td><td>${a.dax || "–"}</td>
@@ -127,9 +129,9 @@ async function pollStatus() {
   ])}${res}</div>`;
   const timeCard = `<div class="card scard"><h4>Time</h4>${kvList([
     ["Clock check", clockCheck],
-    ["Radio clock", st.radio_clock_offset_s == null ? (st.audio && st.audio.length ? "not used (audio timed by this PC)" : "") : Math.abs(st.radio_clock_offset_s) < 0.2 ? "agrees with this PC" : Math.abs(st.radio_clock_offset_s) > 86400 ? `not set (${(Math.abs(st.radio_clock_offset_s) / 86400).toFixed(0)} days off)<div class="sub">Harmless: OctoSkim times the audio by this PC's clock and the radio's packet counter</div>` : `${Math.abs(st.radio_clock_offset_s).toFixed(2)} s ${st.radio_clock_offset_s > 0 ? "behind" : "ahead of"} this PC<div class="sub">Time of day from this PC; the radio's timestamps only space the audio</div>`],
+    ["Radio clock", noFlex ? "" : st.radio_clock_offset_s == null ? (st.audio && st.audio.length ? "not used (audio timed by this PC)" : "") : Math.abs(st.radio_clock_offset_s) < 0.2 ? "agrees with this PC" : Math.abs(st.radio_clock_offset_s) > 86400 ? `not set (${(Math.abs(st.radio_clock_offset_s) / 86400).toFixed(0)} days off)<div class="sub">Harmless: OctoSkim times the audio by this PC's clock and the radio's packet counter</div>` : `${Math.abs(st.radio_clock_offset_s).toFixed(2)} s ${st.radio_clock_offset_s > 0 ? "behind" : "ahead of"} this PC<div class="sub">Time of day from this PC; the radio's timestamps only space the audio</div>`],
     ["PC clock", h.clock_synced == null ? "" : h.clock_synced ? `synced (±${h.clock_error_ms} ms)` : `<span style="color:var(--bad)">NOT synced: WSPR needs the clock within 1 s</span>`],
-    ["Dropped by PC", h.udp_rcvbuf_errors >= 0 ? `${h.udp_rcvbuf_errors} UDP packets since boot` : ""],
+    ["Dropped by PC", !noFlex && h.udp_rcvbuf_errors >= 0 ? `${h.udp_rcvbuf_errors} UDP packets since boot` : ""],
   ])}<h4 style="margin-top:14px">Spot feeds</h4>${kvList((st.feeds || "").split("; ").filter(Boolean).map(x => { const i = x.indexOf(": "); return [esc(x.slice(0, i)), esc(x.slice(i + 2))]; }))}</div>`;
   // CW skimmer: DAX IQ streams.
   const iq = st.iq || [], rec = st.iq_rec || { state: "idle" };
@@ -275,7 +277,7 @@ function agMapGuard(e) {
 // ---------- Web-888 / KiwiSDR (0.39.0) ----------
 const KBANDS = ["2200", "630", "160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"];
 // F = FST4W, S = FST4: 630 and 2200 m only, from the same channel as WSPR (0.39.1)
-const KMODES = [["W", "WSPR", "wspr"], ["F", "FST4W", "wspr"], ["S", "FST4", "wspr"], ["8", "FT8", "ft8"], ["4", "FT4", "ft8"], ["C", "CW", "cw"], ["R", "RTTY", "rtty"]];
+const KMODES = [["W", "WSPR", "wspr"], ["F", "FST4W", "fst4"], ["S", "FST4", "fst4"], ["8", "FT8", "ft8"], ["4", "FT4", "ft8"], ["C", "CW", "cw"], ["R", "RTTY", "rtty"]];
 const kiwiHas = (b, m) => "FS".includes(m) ? ["2200", "630"].includes(b) : !((m === "8" && ["2200", "630"].includes(b)) || (m === "4" && ["2200", "630", "160", "60"].includes(b)));
 let kiwiPassClear = false;
 function kiwiLoad() {
@@ -293,7 +295,14 @@ function kiwiLoad() {
     `<tr data-kmod="${mod}"><td class="l">${name}</td>${KBANDS.map(b => kiwiHas(b, m)
       ? `<td><input type="checkbox" data-kb="${b}" data-km="${m}"${(on[b] || "").includes(m) ? " checked" : ""} aria-label="${name} ${b} m"></td>` : "<td></td>").join("")}</tr>`).join("");
   $("kiwiMx").querySelectorAll("input").forEach(i => i.addEventListener("change", () => { kiwiCount(); markDirty(); }));
-  kiwiModRows();
+  kiwiModRows(); // (the Flex / Web-888 choice follows kiwi_only in applyModules, after the modules load)
+}
+/// A first set of bands when the Web-888 is new: WSPR on 40, 30 and 20 m, FT8 on 20 m too (just a Web-888), or
+/// bands the Flex isn't on (next to the Flex: 2200 and 630 m WSPR, often on another antenna). Edited on its page.
+function kiwiDefaultBands(rig) {
+  const want = rig === "kiwi" ? { "40": "W", "30": "W", "20": "W8" } : { "630": "W", "2200": "W" };
+  $("kiwiMx").querySelectorAll("input").forEach(i => { i.checked = (want[i.dataset.kb] || "").includes(i.dataset.km); });
+  kiwiCount();
 }
 // Rows of switched-off modules are hidden; their ticks are kept (the server leaves those modes out anyway).
 function kiwiModRows() {
@@ -306,9 +315,10 @@ function kiwiChText() {
   $("kiwiMx").querySelectorAll("input:checked").forEach(i => { by[i.dataset.kb] = (by[i.dataset.kb] || "") + i.dataset.km; });
   return KBANDS.filter(b => by[b]).map(b => b + ":" + by[b]).join(",");
 }
+let kiwiRx = null; // the receiver's own figures (channels, in use, GPS) from the last /api/status
 function kiwiCount() {
-  const t = kiwiChText(), n = t ? t.split(",").length : 0;
-  $("kiwiCount").textContent = n ? `${n} band${n === 1 ? "" : "s"}: at least ${n} of the 12 channels (more where a band's modes don't fit one channel)` : "No bands ticked";
+  const t = kiwiChText(), n = t ? t.split(",").length : 0, all = kiwiRx && kiwiRx.rx_chans || 12;
+  $("kiwiCount").textContent = n ? `${n} band${n === 1 ? "" : "s"}: at least ${n} of the ${all} channels (more where a band's modes don't fit one channel)` : "No bands ticked";
 }
 if ($("kiwiPassClear")) $("kiwiPassClear").addEventListener("click", () => { kiwiPassClear = true; $("kiwi_pass").value = ""; $("kiwi_pass").placeholder = "none (Save to remove)"; $("kiwiPassClear").classList.add("hidden"); markDirty(); });
 
@@ -316,7 +326,7 @@ function kiwiRows(k) {
   return (k.channels || []).map(c => {
     const pct = c.rate && c.rate_measured > 0 ? c.rate_measured / c.rate * 100 : null;
     const col = c.state !== "running" ? "var(--warn)" : pct == null ? "inherit" : pct >= 98 ? "var(--ok)" : pct >= 90 ? "var(--warn)" : "var(--bad)";
-    const st = c.state === "running" ? (pct == null ? "measuring..." : pct.toFixed(1) + "%") : esc(c.state);
+    const st = c.state === "running" ? (pct == null ? "measuring..." : Math.min(pct, 100).toFixed(1) + "%") : esc(c.state);
     const note = c.note || (c.left_out ? "doesn't fit this channel: " + c.left_out : "");
     return `<tr><td><b>${esc(c.band)} m</b></td><td>${esc(c.modes || "–")}</td><td>${c.centre_mhz ? c.centre_mhz.toFixed(3) : "–"}</td><td>${c.rate ? c.rate / 1000 + " kHz" : "–"}</td>
       <td style="color:${col}">${st}</td><td>${c.level_dbfs != null ? c.level_dbfs.toFixed(1) + " dBFS" : "–"}</td><td>${c.reconnects || 0}</td></tr>${note ? `<tr><td></td><td colspan="6" class="sub" style="color:var(--warn)">${esc(note)}</td></tr>` : ""}`;
@@ -334,16 +344,31 @@ function kiwiFreqCheck(k) {
   return `<div class="sub" style="margin-top:8px"><b>Flex frequency:</b> ${word} (${f.ppb > 0 ? "+" : ""}${f.ppb} ppb, spread ${f.spread_ppb} ppb, ${f.matches} FT8 messages both heard${few ? "; more coming" : ""}). ` +
     `Signals' frequencies from the Web-888 are right when its GPS is locked. To correct the Flex: SmartSDR Settings > Radio Setup > RX, frequency offset; this figure should then go to about 0.</div>`;
 }
+// The receiver itself (0.39.1, its /status page): channels, how many are in use by anyone, GPS.
+function kiwiRxLine(k) {
+  if (!k || !k.rx_chans) return "";
+  const ours = (k.channels || []).filter(c => c.state === "running").length, others = k.users != null ? Math.max(0, k.users - ours) : null;
+  const gps = k.gps_good == null ? "" : k.gps_good > 0 ? `GPS: ${k.gps_good} satellites, ${k.fixes_min || 0} fixes a minute` : `<span style="color:var(--warn)">GPS: no satellites (frequencies and the Flex check are less exact)</span>`;
+  return [`${k.rx_chans} channels`, `OctoSkim uses ${ours}`, others != null ? `${others} in use by others` : "", gps, k.sw ? esc(k.sw) : ""].filter(Boolean).join(" · ");
+}
+// Status keeps one line; the table and the frequency check are on the Web-888 page.
 function kiwiCard(k) {
   if (!k || !(k.channels || []).length) return "";
-  return `<div class="card scard" style="grid-column: 1 / -1"><h4>Web-888 at ${esc(k.host)}</h4>${kiwiTable(k)}${kiwiFreqCheck(k)}</div>`;
+  const ch = k.channels, run = ch.filter(c => c.state === "running"), low = run.filter(c => c.rate && c.rate_measured > 0 && c.rate_measured / c.rate < 0.98);
+  const f = k.freq_check, fl = f ? ` · Flex frequency ${f.ppb > 0 ? "+" : ""}${f.ppb} ppb` : "";
+  const ok = run.length === ch.length && !low.length;
+  return `<div class="card scard" style="grid-column: 1 / -1"><h4>Web-888 at ${esc(k.host)}</h4><div class="sub"><span style="color:${ok ? "var(--ok)" : "var(--warn)"}">${run.length} of ${ch.length} channels running${low.length ? `, ${low.length} short of IQ` : ""}</span>${fl}${k.gps_good != null ? ` · GPS ${k.gps_good} satellites` : ""} · <a href="#kiwi" data-go="kiwi">Web-888 page</a></div></div>`;
 }
+let kiwiLiveT = 0;
 async function pollKiwiLive() {
+  clearTimeout(kiwiLiveT);
   const box = $("kiwiLive");
-  if (!box || box.closest("fieldset").classList.contains("hidden")) return;
+  if (!box || box.closest("fieldset").classList.contains("hidden") || $("tab-settings").classList.contains("hidden")) return;
   let k;
-  try { k = (await (await fetch("/api/status")).json()).kiwi; } catch (e) { return; }
-  box.innerHTML = k && (k.channels || []).length ? `<h4 class="agh">Channels now</h4>${kiwiTable(k)}${kiwiFreqCheck(k)}`
-    : `<p class="hint">Enter the address, tick some bands and Save. The channels then show here once skimming runs.</p>`;
-  setTimeout(pollKiwiLive, 5000);
+  try { k = (await (await fetch("/api/status")).json()).kiwi; } catch (e) { kiwiLiveT = setTimeout(pollKiwiLive, 5000); return; }
+  kiwiRx = k; kiwiCount();
+  const rx = kiwiRxLine(k);
+  box.innerHTML = (rx ? `<div class="sub" style="margin-bottom:6px"><b>Receiver:</b> ${rx}</div>` : "") + (k && (k.channels || []).length ? `<h4 class="agh">Channels now</h4>${kiwiTable(k)}${kiwiFreqCheck(k)}`
+    : `<p class="hint">Enter the address, tick some bands and Save. The channels then show here once skimming runs.</p>`);
+  kiwiLiveT = setTimeout(pollKiwiLive, 5000);
 }

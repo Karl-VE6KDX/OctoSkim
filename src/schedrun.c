@@ -114,7 +114,9 @@ void *sched_main(void *arg) {
         pthread_mutex_lock(&g.cfg_lock);
         const struct config cur = g.cfg;
         pthread_mutex_unlock(&g.cfg_lock);
-        if (!cur.sched_on || !cur.manage_slices || !cur.sched[0] || !config_module_on(&cur, "sched")) continue;
+        if (!cur.sched_on || !cur.manage_slices || !cur.sched[0] || !config_module_on(&cur, "sched") ||
+            (cur.kiwi_only && cur.kiwi_host[0] && config_module_on(&cur, "kiwi")))
+            continue; // just the Web-888: no Flex bands to switch (0.39.1)
         int64_t now = (int64_t) time(NULL);
         struct sched_state st;
         sched_eval(&cur, now, &st);

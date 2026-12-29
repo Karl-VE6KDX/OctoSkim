@@ -693,10 +693,10 @@ function clearDirty() {
 }
 // Settings: one section at a time, picked from the side menu (remembered on this device).
 let setSec = localStorage.getItem("setSec") || "radio";
-function showSec(sec) {
+function showSec(sec, tmp) {
   if (sec === "adv") sec = "perf"; // Advanced was split in 0.35.0
-  if (!document.querySelector(`#form fieldset[data-sec="${sec}"]`)) sec = "radio";
-  setSec = sec; localStorage.setItem("setSec", sec);
+  if (!document.querySelector(`#form fieldset[data-sec="${sec}"]`) || (sec === "kiwi" && !tmp)) sec = "radio"; // Web-888: its own page (0.39.1)
+  if (!tmp) { setSec = sec; localStorage.setItem("setSec", sec); }
   document.querySelectorAll("#form fieldset[data-sec]").forEach(f => f.classList.toggle("hidden", f.dataset.sec !== sec));
   document.querySelectorAll("#setNav [data-sec]").forEach(b => b.classList.toggle("on", b.dataset.sec === sec));
   if (sec === "ag") pollAgLive();
@@ -765,9 +765,12 @@ async function saveSettings(opt) {
   const freqs = freqsFromForm();
   const aprsOn = $("aprs").checked;
   const lock = schedDrives(); // the schedule picks the bands: send none, so a swap since this page loaded is kept
-  if (!opt.setup && manage && !lock && !freqs.length && !cwPicked().length && !aprsOn && !(+$("aprs_hf").value)) { showSec("bands"); $("saveMsg").textContent = freqsFromForm(true).length ? "No band is left for the modules that are on (the ticked bands belong to switched-off modules). Tick a band here, or switch a module back on." : "Pick at least one band, or a CW skimmer band."; return false; }
-  if (manage && !lock && !antCheck().ok) { $("saveMsg").textContent = `The ${radioName()} can listen on ${antCheck().scus} antenna(s) at once (${antCheck().used.join(", ")}). ` + (aprsOn ? `APRS needs ${$("aprs_ant").value} for itself, so put the HF bands on one antenna, or turn APRS off.` : "Use fewer different antennas."); return false; }
-  if (manage && !lock) {
+  const kOnly = rigOf() === "kiwi"; // just the Web-888 (0.39.1): the Flex's bands aren't checked
+  if (kOnly && !$("kiwi_host").value.trim()) { $("saveMsg").textContent = "Type the Web-888's address on the Web-888 page."; return false; }
+  if (kOnly && !opt.setup && !kiwiChText()) { $("saveMsg").textContent = "Tick at least one band on the Web-888 page."; return false; }
+  if (!kOnly && !opt.setup && manage && !lock && !freqs.length && !cwPicked().length && !aprsOn && !(+$("aprs_hf").value)) { showSec("bands"); $("saveMsg").textContent = freqsFromForm(true).length ? "No band is left for the modules that are on (the ticked bands belong to switched-off modules). Tick a band here, or switch a module back on." : "Pick at least one band, or a CW skimmer band."; return false; }
+  if (!kOnly && manage && !lock && !antCheck().ok) { $("saveMsg").textContent = `The ${radioName()} can listen on ${antCheck().scus} antenna(s) at once (${antCheck().used.join(", ")}). ` + (aprsOn ? `APRS needs ${$("aprs_ant").value} for itself, so put the HF bands on one antenna, or turn APRS off.` : "Use fewer different antennas."); return false; }
+  if (!kOnly && manage && !lock) {
     // Slices and IQ streams each need a panadapter; bands in an IQ stream take no slice (0.20.0).
     const pl = formPlan();
     const hfMhz = +$("aprs_hf").value, hfIq = hfMhz && pl.iq.some(x => x.band + "m" === bandOf(hfMhz));
