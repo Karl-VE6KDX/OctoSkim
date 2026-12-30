@@ -41,6 +41,11 @@ void kiwi_wf_json(struct jbuf *j);
 /// Rate and centre of channel idx for its waterfall; false while it isn't tuned.
 bool kiwi_wf_view(int idx, int *rate, double *centre);
 void kiwi_flex_decode(const struct ftx_decode *d);
+/// The Flex frequency check (0.39.1): forget the matches; the median ppb and spread now (returns the match count);
+/// whether the receiver's GPS is locked.
+void kiwi_fc_reset(void);
+int kiwi_fc_now(double *ppb, double *spread);
+bool kiwi_gps_locked(void);
 
 /// Parses "20:W8,40:W,30:WC" (W = WSPR, 8 = FT8, 4 = FT4, C = CW, R = RTTY). Returns the number of channels.
 int kiwi_parse(const char *spec, double wspr60_mhz, struct kiwi_plan *out, int max);

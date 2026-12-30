@@ -170,7 +170,7 @@ def client(c, addr, num):
     if path == "/status":  # the receiver's status page, as a private Web-888 answers it (users_max = its channels)
         with lock:
             body = ("status=private\noffline=no\nname=kiwisim\nusers=%d\nusers_max=%d\npreempt=0\ngps_good=%d\nfixes=1234\n"
-                    "fixes_min=%d\nsw_version=Web888_v2026.1106\n" % (busy[0] + args.others, args.channels, args.gps_good, args.fixes_min))
+                    "fixes_min=%d\nasl=560\ngps=(54.890623, -112.299136)\nsw_version=Web888_v2026.1106\n" % (busy[0] + args.others, args.channels, args.gps_good, args.fixes_min))
         c.sendall(("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)).encode()); c.close(); return
     if not path.endswith("/SND") or not key:
         c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); c.close(); return
@@ -200,6 +200,9 @@ def client(c, addr, num):
                 kv = dict(p.split("=", 1) for p in m.split()[1:] if "=" in p)
                 state["freq"] = float(kv["freq"]) / 1000.0
                 print("[%d] tuned %.3f kHz (cuts %s..%s)" % (num, float(kv["freq"]), kv.get("low_cut"), kv.get("high_cut")), flush=True)
+            elif m.startswith("SET STATS_UPD"):  # the receiver's GPS figures, as a Web-888 with a fix answers
+                send('stats_cb={"ac":0,"wc":0,"ga":0,"gt":%d,"gg":%d,"gf":%d,"gc":122.880000,"go":%d,"gr":"DO34uv","ad":0}'
+                     % (args.gps_good, args.gps_good, 1234, 3 if args.gps_good else 0))
             elif m.startswith("SET little-endian"): state["le"] = True
     threading.Thread(target=reader, daemon=True).start()
     seq, n0, FR = 0, 0, 512

@@ -357,5 +357,7 @@ void *udp_main(void *arg);
 long long udp_rcvbuf_errors(void);
 void udp_register(void);
 void web_handler(const struct http_request *req, struct http_response *resp);
+/// Starts the "Keep the Flex on frequency" loop (0.39.1, webapi.c).
+void webapi_cal_start(void);
 void wspr_tap(void *user, const float *iq, size_t frames);
 int wspr_threads_for(const struct config *cfg);

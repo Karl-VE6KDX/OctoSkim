@@ -372,7 +372,13 @@ static void sleep_while_running(int seconds) {
 // GET /status gives "key=value" lines (RaspSDR/server rx/rx_server_ajax.cpp, AJAX_STATUS): users_max is the channel
 // count (12 on Karl's Web-888; fewer when a public receiver keeps some for password users), users how many are in use,
 // gps_good the satellites in use, fixes_min the GPS fixes in the last minute.
-static struct { int chans, users, gps_good, fixes_min; char sw[24]; double t; } kst;
+// gps=(lat, lon) and asl= are the position and height set on the receiver's admin page (Admin > Public), not the GPS fix.
+static struct { int chans, users, gps_good, fixes_min, asl; double lat, lon; bool has_ll; char sw[24]; double t; } kst;
+// The receiver's GPS as its own GPS page shows it, from "SET STATS_UPD ch=0" on the first channel once a minute: the
+// reply "MSG stats_cb={...}" (rx/rx_cmd.cpp CMD_STATS_UPD) carries gt tracked, gg good, gf fixes, gc ADC clock MHz,
+// go GPS corrections of that clock, gr the grid its WSPR/FT8 extensions use (from the GPS when "update grid from GPS"
+// is on there, else the one typed in).
+static struct { int track, good, fixes, corr; double clk; char grid[8]; double t; } kgps;
 static pthread_t st_thr;
 static bool st_started;
 
@@ -389,18 +395,29 @@ static bool status_fetch(const char *h, int port) {
     buf[n] = '\0';
     const char *body = strstr(buf, "\r\n\r\n");
     if (!body || !strstr(buf, " 200")) return false;
-    int chans = 0, users = -1, gg = -1, fm = -1;
+    int chans = 0, users = -1, gg = -1, fm = -1, asl = 0;
+    double lat = 0, lon = 0;
+    bool has_ll = false;
     char sw[24] = "";
     for (const char *l = body + 4; *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : l + strlen(l)) {
         if (!strncmp(l, "users_max=", 10)) chans = atoi(l + 10);
         else if (!strncmp(l, "users=", 6)) users = atoi(l + 6);
         else if (!strncmp(l, "gps_good=", 9)) gg = atoi(l + 9);
         else if (!strncmp(l, "fixes_min=", 10)) fm = atoi(l + 10);
+        else if (!strncmp(l, "gps=", 4)) {
+            char t[96];
+            snprintf(t, sizeof(t), "%.*s", (int) strcspn(l + 4, "\r\n"), l + 4);
+            for (char *q; (q = strstr(t, "%2C")) || (q = strstr(t, "%20"));) *q = q[2] == 'C' ? ',' : ' ', memmove(q + 1, q + 3, strlen(q + 3) + 1);
+            // the receiver's default (Tauranga) and the "not set" places mean nobody entered one
+            has_ll = sscanf(t, " (%lf , %lf)", &lat, &lon) == 2 && (lat != 0 || lon != 0) && fabs(lat) <= 90 && fabs(lon) <= 180
+                     && !(fabs(lat + 37.63112) < 1e-4 && fabs(lon - 176.17221) < 1e-4) && !(lat == -69.0 && lon == 90.0);
+        } else if (!strncmp(l, "asl=", 4)) asl = atoi(l + 4);
         else if (!strncmp(l, "sw_version=", 11)) snprintf(sw, sizeof(sw), "%.*s", (int) strcspn(l + 11, "\r\n"), l + 11);
     }
     if (chans <= 0 || chans > 64) return false;
     pthread_mutex_lock(&lock);
     kst.chans = chans, kst.users = users, kst.gps_good = gg, kst.fixes_min = fm, kst.t = now_s();
+    kst.lat = lat, kst.lon = lon, kst.has_ll = has_ll, kst.asl = asl;
     snprintf(kst.sw, sizeof(kst.sw), "%s", sw);
     pthread_mutex_unlock(&lock);
     return true;
@@ -466,6 +483,37 @@ static void fc_add(bool kiwi, const struct ftx_decode *d) {
         break;
     }
     pthread_mutex_unlock(&fc_lock);
+}
+
+/// Forgets the frequency-check matches (after the Flex's frequency offset changed, the old ones are out of date).
+void kiwi_fc_reset(void) {
+    pthread_mutex_lock(&fc_lock);
+    fc_n = 0, fc_head = 0;
+    for (int i = 0; i < FC_KEEP; ++i) fc_kiwi[i].slot = fc_flex[i].slot = 0;
+    pthread_mutex_unlock(&fc_lock);
+}
+
+static int cmp_dbl(const void *a, const void *b);
+
+/// The check now: median ppb (+ = the Flex reads high), the middle half's spread, and how many matches.
+int kiwi_fc_now(double *ppb, double *spread) {
+    pthread_mutex_lock(&fc_lock);
+    const int n = fc_n;
+    double v[FC_MATCH];
+    memcpy(v, fc_ppb, sizeof(double) * (size_t) n);
+    pthread_mutex_unlock(&fc_lock);
+    if (!n) return 0;
+    qsort(v, (size_t) n, sizeof(double), cmp_dbl);
+    *ppb = v[n / 2], *spread = v[(n * 3) / 4] - v[n / 4];
+    return n;
+}
+
+/// The receiver's GPS has satellites and fixes now (so its frequencies are the reference).
+bool kiwi_gps_locked(void) {
+    pthread_mutex_lock(&lock);
+    const bool ok = kst.chans && kst.gps_good > 0 && kst.fixes_min > 0 && now_s() - kst.t < 300;
+    pthread_mutex_unlock(&lock);
+    return ok;
 }
 
 void kiwi_flex_decode(const struct ftx_decode *d) {
@@ -625,7 +673,7 @@ static bool run_once(struct kiwi_ch *c) {
     float *iq = malloc(sizeof(float) * 2 * 16384);
     bool fatal = false, tuned = false;
     int rate = 0;
-    int64_t last_ka = 0, last_data = (int64_t) time(NULL);
+    int64_t last_ka = 0, last_st = 0, last_data = (int64_t) time(NULL);
     uint32_t last_seq = 0;
     bool seq_known = false;
     // Real-rate measurement: from 5 s after the first IQ (a fresh channel can start with a burst), against the PC clock.
@@ -636,6 +684,7 @@ static bool run_once(struct kiwi_ch *c) {
     while (atomic_load(&running) && buf && iq) {
         const int64_t now = (int64_t) time(NULL);
         if (now - last_ka >= 5) ws_text(fd, "SET keepalive"), last_ka = now;
+        if (c == &chs[0] && tuned && now - last_st >= 60) ws_text(fd, "SET STATS_UPD ch=0"), last_st = now;
         if (now - last_data > (tuned ? 20 : 35)) {
             set_note(c, "no data from the receiver for 20 s");
             break;
@@ -666,6 +715,28 @@ static bool run_once(struct kiwi_ch *c) {
                                 "connections from the same IP address\" to No");
                 else if (bp) set_note(c, "the receiver is not ready (code %d)", bp);
                 if (bp) break;
+                continue;
+            }
+            if (!strncmp(m, "stats_cb=", 9)) { // the receiver's GPS (see kgps)
+                int gt = -1, gg = -1, gf = -1, go = -1;
+                double gc = 0;
+                char gr[8] = "";
+                if ((v = strstr(m, "\"gt\":"))) gt = atoi(v + 5);
+                if ((v = strstr(m, "\"gg\":"))) gg = atoi(v + 5);
+                if ((v = strstr(m, "\"gf\":"))) gf = atoi(v + 5);
+                if ((v = strstr(m, "\"go\":"))) go = atoi(v + 5);
+                if ((v = strstr(m, "\"gc\":"))) gc = atof(v + 5);
+                if ((v = strstr(m, "\"gr\":\""))) {
+                    size_t k = 0;
+                    for (v += 6; k < 6 && isalnum((unsigned char) v[k]); ++k) gr[k] = v[k];
+                    gr[k >= 4 ? k : 0] = '\0';
+                }
+                if (gt >= 0) {
+                    pthread_mutex_lock(&lock);
+                    kgps.track = gt, kgps.good = gg, kgps.fixes = gf, kgps.corr = go, kgps.clk = gc, kgps.t = now_s();
+                    snprintf(kgps.grid, sizeof(kgps.grid), "%s", gr);
+                    pthread_mutex_unlock(&lock);
+                }
                 continue;
             }
             if ((v = strstr(m, "too_busy="))) {
@@ -962,6 +1033,18 @@ void kiwi_json(struct jbuf *j) {
         if (kst.gps_good >= 0) jbuf_kv_int(j, "gps_good", kst.gps_good);
         if (kst.fixes_min >= 0) jbuf_kv_int(j, "fixes_min", kst.fixes_min);
         if (kst.sw[0]) jbuf_kv_str(j, "sw", kst.sw);
+        if (kst.has_ll) {
+            jbuf_kv_num(j, "lat", kst.lat, 5);
+            jbuf_kv_num(j, "lon", kst.lon, 5);
+            jbuf_kv_int(j, "asl", kst.asl);
+        }
+    }
+    if (kgps.t > 0 && now_s() - kgps.t < 300) {
+        jbuf_kv_int(j, "gps_track", kgps.track);
+        jbuf_kv_int(j, "gps_fixes", kgps.fixes);
+        jbuf_kv_num(j, "gps_clk", kgps.clk, 6);
+        jbuf_kv_int(j, "gps_corr", kgps.corr);
+        if (kgps.grid[0]) jbuf_kv_str(j, "gps_grid", kgps.grid);
     }
     pthread_mutex_unlock(&lock);
     jbuf_key(j, "channels");
@@ -1028,6 +1111,7 @@ int kiwi_probe(const char *host, const char *password, char *note, size_t nlen) 
     parse_host(host, h, sizeof(h), &port);
     pthread_mutex_lock(&lock);
     kst.chans = 0; // another receiver, or this one changed
+    kgps.t = 0;
     pthread_mutex_unlock(&lock);
     status_fetch(h, port);
     if (last_rate && !strcmp(last, host)) return last_rate;

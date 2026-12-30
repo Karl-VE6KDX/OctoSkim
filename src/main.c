@@ -1291,6 +1291,7 @@ int main(int argc, char **argv) {
         feeds_start(&e);
         aprs_apply(&e);
     }
+    webapi_cal_start();
     if (g.cfg.http_port > 0 && httpd_start(g.cfg.http_port, web_handler) != 0) {
         // Most likely another OctoSkim is still running (VE6KDX 14-Dec: a hung first copy kept the port, the second ran
         // without a web page and both talked to the radio). Don't run half-working beside it.

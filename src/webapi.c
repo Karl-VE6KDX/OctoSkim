@@ -535,6 +535,152 @@ static void support_report(struct http_response *resp) {
     resp->free_body = free_wrapper;
 }
 
+// ---------- correcting the Flex's frequency from the Web-888 (0.39.1) ----------
+// The Flex keeps a reference correction in parts per billion ("radio set freq_error_ppb=N", reported in its "radio"
+// status; SmartSDR Settings > Radio Setup > RX "Frequency offset"; AetherSDR FlexSetupControls). The Web-888 check
+// gives how far the Flex reads high (+) or low against the GPS-locked Web-888. A radio whose reference runs slow by
+// e reads signals high by e, and its setting holds that error, so the new value is the old one minus the reading.
+// Only on the button, only with the GPS locked and a steady check; then OctoSkim waits for fresh matches, and if the
+// reading got worse instead of better (the sign the other way on some firmware) it sets the opposite once.
+enum { CAL_NONE, CAL_CHECKING, CAL_DONE, CAL_FAILED, CAL_UNDONE };
+static struct { int state, old, applied, tries; double before, after; int64_t t; } cal;
+static int cal_sign = -1;
+static pthread_mutex_t cal_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool cal_set(int ppb, char *why, size_t n) {
+    uint32_t code = 0;
+    char msg[160] = "";
+    const int rc = flex_api_call(&g.api, &code, msg, sizeof(msg), 3000, "radio set freq_error_ppb=%d", ppb);
+    if (rc != 0 || code != 0) {
+        snprintf(why, n, rc ? "the radio didn't answer" : "the radio refused it (0x%08X)", code);
+        return false;
+    }
+    fprintf(stderr, "[web-888] Flex frequency offset set to %d ppb\n", ppb);
+    kiwi_fc_reset();
+    return true;
+}
+
+static void *cal_watch(void *arg) {
+    (void) arg;
+    for (int k = 0; k < 80; ++k) { // up to 20 minutes
+        sleep_ms(15000);
+        double ppb, spread;
+        const int n = kiwi_fc_now(&ppb, &spread);
+        pthread_mutex_lock(&cal_lock);
+        if (cal.state != CAL_CHECKING) {
+            pthread_mutex_unlock(&cal_lock);
+            return NULL;
+        }
+        if (n < 12) {
+            pthread_mutex_unlock(&cal_lock);
+            continue;
+        }
+        cal.after = ppb;
+        if (fabs(ppb) <= fabs(cal.before) * 0.5 || fabs(ppb) < 40) {
+            cal.state = CAL_DONE;
+            fprintf(stderr, "[web-888] Flex frequency now reads %+.0f ppb (was %+.0f)\n", ppb, cal.before);
+        } else if (fabs(ppb) > fabs(cal.before) * 1.3 && cal.tries == 1) { // the other sign on this radio
+            char why[96];
+            const int v = cal.old + (int) lround(-cal_sign * cal.before);
+            if (cal_set(v, why, sizeof(why))) cal_sign = -cal_sign, cal.applied = v, cal.tries = 2, k = 0;
+            else cal.state = CAL_FAILED;
+        } else {
+            cal.state = CAL_FAILED;
+            fprintf(stderr, "[web-888] Flex frequency still reads %+.0f ppb after the change (was %+.0f)\n", ppb, cal.before);
+        }
+        const bool more = cal.state == CAL_CHECKING;
+        pthread_mutex_unlock(&cal_lock);
+        if (!more) return NULL;
+    }
+    pthread_mutex_lock(&cal_lock);
+    if (cal.state == CAL_CHECKING) cal.state = CAL_FAILED;
+    pthread_mutex_unlock(&cal_lock);
+    return NULL;
+}
+
+/// Whether the button may be offered now, and why not.
+static bool cal_ready(double *ppb, char *why, size_t n) {
+    double spread = 0;
+    const int m = kiwi_fc_now(ppb, &spread);
+    char cur[24];
+    if (!kiwi_gps_locked()) snprintf(why, n, "the Web-888's GPS isn't locked");
+    else if (m < 20) snprintf(why, n, "waiting for 20 FT8 messages both heard (%d so far)", m);
+    else if (spread > 200) snprintf(why, n, "the readings vary too much (%.0f ppb)", spread);
+    else if (fabs(*ppb) < 50) snprintf(why, n, "the Flex already agrees with the Web-888");
+    else if (fabs(*ppb) > 5000) snprintf(why, n, "the difference is too large to be the Flex's clock");
+    else if (!rs_get("radio", "freq_error_ppb", cur, sizeof(cur))) snprintf(why, n, "the radio hasn't reported its frequency offset");
+    else return true;
+    return false;
+}
+
+/// Sets the Flex from the check now and starts checking the result. Caller holds cal_lock. False with why if not.
+static bool cal_apply(char *why, size_t n) {
+    double ppb = 0;
+    char cur[24] = "";
+    if (cal.state == CAL_CHECKING) {
+        snprintf(why, n, "still checking the last change");
+        return false;
+    }
+    if (!cal_ready(&ppb, why, n) || !rs_get("radio", "freq_error_ppb", cur, sizeof(cur))) return false;
+    const int old = atoi(cur), v = old + (int) lround(cal_sign * ppb);
+    if (!cal_set(v, why, n)) return false;
+    cal.state = CAL_CHECKING, cal.old = old, cal.applied = v, cal.before = ppb, cal.tries = 1, cal.t = (int64_t) time(NULL);
+    pthread_t t;
+    if (pthread_create(&t, NULL, cal_watch, NULL) == 0) pthread_detach(t);
+    return true;
+}
+
+/// "Keep the Flex on frequency" (flex_cal_auto), like a GPSDO but from FT8: once a minute, if the Flex is 50 ppb or
+/// more off the GPS-locked Web-888 with a steady check, correct it. At most every 20 minutes (the matches need time
+/// to build up again), and after a correction that didn't help, wait 2 hours.
+static void *cal_auto(void *arg) {
+    (void) arg;
+    for (;;) {
+        sleep_ms(60000);
+        pthread_mutex_lock(&g.cfg_lock);
+        const bool on = g.cfg.flex_cal_auto && !g.cfg.kiwi_nocal && !g.cfg.kiwi_only;
+        pthread_mutex_unlock(&g.cfg_lock);
+        if (!on || !kiwi_count()) continue;
+        const int64_t now = (int64_t) time(NULL);
+        char why[120];
+        pthread_mutex_lock(&cal_lock);
+        const int64_t wait = cal.state == CAL_FAILED ? 7200 : 1200;
+        if (cal.state != CAL_CHECKING && (!cal.t || now - cal.t >= wait) && cal_apply(why, sizeof(why)))
+            fprintf(stderr, "[web-888] keeping the Flex on frequency: it read %+.0f ppb, offset %d -> %d ppb\n", cal.before, cal.old, cal.applied);
+        pthread_mutex_unlock(&cal_lock);
+    }
+    return NULL;
+}
+
+void webapi_cal_start(void) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, cal_auto, NULL) == 0) pthread_detach(t);
+}
+
+static void cal_json(struct jbuf *j) {
+    char cur[24] = "", why[120] = "";
+    double ppb = 0;
+    const bool ready = cal_ready(&ppb, why, sizeof(why));
+    if (!rs_get("radio", "freq_error_ppb", cur, sizeof(cur)) && !cal.state && !ready && !kiwi_fc_now(&ppb, &(double){0})) return;
+    jbuf_key(j, "flex_cal");
+    jbuf_raw(j, "{");
+    if (cur[0]) jbuf_kv_int(j, "now", atoi(cur));
+    jbuf_kv_bool(j, "ready", ready);
+    if (ready) jbuf_kv_int(j, "to", atoi(cur) + (int) lround(cal_sign * ppb));
+    else jbuf_kv_str(j, "why", why);
+    pthread_mutex_lock(&cal_lock);
+    static const char *const names[] = {"", "checking", "done", "failed", "undone"};
+    if (cal.state) {
+        jbuf_kv_str(j, "state", names[cal.state]);
+        jbuf_kv_int(j, "old", cal.old);
+        jbuf_kv_int(j, "applied", cal.applied);
+        jbuf_kv_num(j, "before", cal.before, 0);
+        if (cal.state == CAL_DONE || cal.state == CAL_FAILED) jbuf_kv_num(j, "after", cal.after, 0);
+    }
+    pthread_mutex_unlock(&cal_lock);
+    jbuf_raw(j, "}");
+}
+
 void web_handler(const struct http_request *req, struct http_response *resp) {
     const bool get = !strcmp(req->method, "GET") || !strcmp(req->method, "HEAD");
     const bool post = !strcmp(req->method, "POST");
@@ -693,6 +839,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         jbuf_kv_str(&j, "version", OCTOSKIM_VERSION);
         ag_json(&j);
         kiwi_json(&j);
+        cal_json(&j);
         if (n_active_streams() > 0) jbuf_kv_num(&j, "radio_clock_offset_s", atomic_load(&g.radio_clock_off_us) / 1e6, 3);
         {
             int worst = -1, mins = 0;
@@ -910,7 +1057,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
     if (post && !strcmp(req->path, "/api/config")) {
         static const char *keys[] = {"host",   "station",       "slices", "first_dax", "gain",
                                      "decoders", "wspr_threads", "call",        "grid",   "upload",    "manage_slices",
-                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "modules", "setup_done"};
+                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "flex_cal_auto", "modules", "setup_done"};
         pthread_mutex_lock(&g.cfg_lock);
         struct config c = g.cfg;
         pthread_mutex_unlock(&g.cfg_lock);
@@ -975,6 +1122,24 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         apply_settings(&c);
         respond_text(resp, 200, "application/json",
                      saved ? "{\"ok\":true}" : "{\"ok\":true,\"warning\":\"Applied, but the settings file could not be saved\"}");
+        return;
+    }
+    if (post && !strcmp(req->path, "/api/flex_cal")) { // "Correct the Flex" / "Put it back" on the Web-888 page
+        char act[16] = "", why[120] = "";
+        static char out[200];
+        http_param(req->body, "action", act, sizeof(act));
+        pthread_mutex_lock(&cal_lock);
+        if (!strcmp(act, "undo")) {
+            if (cal.state == CAL_NONE || cal.state == CAL_UNDONE) snprintf(why, sizeof(why), "nothing to put back");
+            else if (cal_set(cal.old, why, sizeof(why))) cal.state = CAL_UNDONE, cal.t = (int64_t) time(NULL);
+        } else {
+            cal_apply(why, sizeof(why));
+        }
+        pthread_mutex_unlock(&cal_lock);
+        if (why[0]) {
+            snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"%s\"}", why);
+            respond_text(resp, 400, "application/json", out);
+        } else respond_text(resp, 200, "application/json", "{\"ok\":true}");
         return;
     }
     if (post && !strcmp(req->path, "/api/iq/record")) {

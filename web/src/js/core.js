@@ -26,6 +26,13 @@ function bandOf(mhz) {
   return mhz.toFixed(3);
 }
 
+function latLonToGrid(lat, lon) { // 6-character locator
+  if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return "";
+  const x = Math.min(lon + 180, 359.9999), y = Math.min(lat + 90, 179.9999), A = 65, a = 97;
+  return String.fromCharCode(A + Math.floor(x / 20), A + Math.floor(y / 10)) + Math.floor(x % 20 / 2) + Math.floor(y % 10)
+    + String.fromCharCode(a + Math.floor(x % 2 * 12), a + Math.floor(y % 1 * 24));
+}
+
 function gridToLatLon(g) {
   if (!g || g.length < 4) return null;
   g = g.toUpperCase();
