@@ -9,20 +9,6 @@ if [ "$1" = "configure" ]; then
     sysctl -q -w net.core.rmem_max=8388608 || true
     mkdir -p /var/lib/octoskim
     chown octoskim:octoskim /var/lib/octoskim
-    # OctoSkim was called FlexSkim up to 0.31.0: stop the old service and bring its settings across (once).
-    if [ -d /run/systemd/system ] && systemctl list-unit-files flexskim.service >/dev/null 2>&1; then
-        systemctl stop flexskim.service >/dev/null 2>&1 || true
-        systemctl disable flexskim.service >/dev/null 2>&1 || true
-    fi
-    OLDC=/var/lib/flexskim/.config/flexskim
-    NEWC=/var/lib/octoskim/.config/octoskim
-    if [ -f "$OLDC/flexskim.conf" ] && [ ! -f "$NEWC/octoskim.conf" ]; then
-        mkdir -p "$NEWC"
-        find "$OLDC" -maxdepth 1 -type f -exec cp -p {} "$NEWC/" \;
-        mv "$NEWC/flexskim.conf" "$NEWC/octoskim.conf"
-        chown -R octoskim:octoskim /var/lib/octoskim/.config
-        echo "Settings copied from FlexSkim (the old name of OctoSkim)."
-    fi
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
         ufw allow 8080/tcp >/dev/null || true
     fi

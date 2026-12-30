@@ -21,8 +21,8 @@ function kiwiGpsRows(k) {
     ["Fixes", `${k.fixes_min || 0} a minute`],
     ["ADC clock", k.gps_clk ? `${(+k.gps_clk).toFixed(6)} MHz` : ""],
     ["GPS corrections", k.gps_corr != null ? `<span title="How often the GPS has corrected the receiver's ADC clock (the red figure on its GPS page)">${k.gps_corr}</span>` : ""],
-    ["Grid", grid ? esc(grid) + (differs ? " " + warn(`(OctoSkim uses ${esc(mine)})`) : "") : ""],
-    ["Position", k.lat != null ? `<span title="As entered on the Web-888's admin page">${(+k.lat).toFixed(4)}, ${(+k.lon).toFixed(4)}</span>` : ""],
+    ["Grid", grid ? esc(grid) + (differs ? " " + warn(`(OctoSkim uses ${esc(mine)}; set the Web-888's location under Admin > Public)`) : "") : ""],
+    ["Position (set on the Web-888)", k.lat != null ? `<span title="Not the GPS fix: the location typed in on the Web-888's admin page under Public (or, if never set, its guess from your internet address). Change it there.">${(+k.lat).toFixed(4)}, ${(+k.lon).toFixed(4)}</span>` : ""],
     ["Altitude", k.lat != null && k.asl ? `${k.asl} m` : ""],
   ]);
 }
@@ -309,9 +309,8 @@ function kiwiLoad() {
   $("kiwi_pass").placeholder = cfg.kiwi_pass_set ? "set (type to change)" : "none";
   $("kiwiPassClear").classList.toggle("hidden", !cfg.kiwi_pass_set);
   $("kiwi_only").value = cfg.kiwi_only ? "1" : "0";
-  $("kiwi_cal").checked = !cfg.kiwi_nocal;
   $("kiwi_skip").checked = !!cfg.kiwi_skip;
-  $("flex_cal_auto").checked = !!cfg.flex_cal_auto;
+  $("kiwi_fcal").value = cfg.kiwi_nocal ? "off" : cfg.flex_cal_auto ? "keep" : "show";
   const on = {};
   (cfg.kiwi_ch || "").split(",").filter(Boolean).forEach(t => { const [b0, m] = t.split(":"), b = b0.replace(/m$/i, ""); on[b] = (on[b] || "") + (m || "W").toUpperCase(); });
   $("kiwiMx").innerHTML = `<tr><th></th>${KBANDS.map(b => `<th>${b}</th>`).join("")}</tr>` + KMODES.map(([m, name, mod]) =>

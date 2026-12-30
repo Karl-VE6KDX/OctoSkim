@@ -5,7 +5,6 @@
 <p align="center">A multi-mode skimmer for FlexRadio 6000/8000-series radios and the Web-888 / KiwiSDR: WSPR, FST4W, FST4, FT8, FT4, CW, RTTY and APRS (2 m and HF),<br>
 decoded from slices and IQ streams in one program, with spots to the panadapter, WSPRnet, PSKReporter, APRS-IS and cluster software.</p>
 
-<p align="center"><i>OctoSkim was called FlexSkim up to version 0.31.0. Updating keeps your settings.</i></p>
 
 <p align="center">Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code.</p>
 
@@ -58,7 +57,8 @@ one report per station. Tested on air with a Web-888 (firmware v2026.1106, 12 kH
 
 **Windows:** from the [latest release](https://github.com/Karl-VE6KDX/OctoSkim/releases), unzip `OctoSkim-<version>-setup.zip` and run the `OctoSkim-<version>-setup.exe` inside. It installs into `Program Files\OctoSkim`, adds Start menu and
 desktop shortcuts, allows OctoSkim through Windows Firewall on private networks, and can start it at sign-in. Updates
-install the same way and keep your settings (`%APPDATA%\OctoSkim`). Or unzip `OctoSkim-<version>-windows.zip` into one
+install the same way and keep your settings (`%APPDATA%\OctoSkim`). From 0.40.0 OctoSkim tells you when a new version
+is out, and on an installed copy **Update now** does the download and install for you (Settings > Updates). Or unzip `OctoSkim-<version>-windows.zip` into one
 fixed folder and double-click `OctoSkim.exe`. The web page opens at `http://localhost:8080`.
 
 **Linux** (Mint, Ubuntu, Debian, Raspberry Pi OS): download **Source code (tar.gz)** from the release, unpack it and run the installer.

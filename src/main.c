@@ -81,6 +81,7 @@
 #include "wsprnet.h"
 
 #include "app.h"
+#include "update.h"
 
 struct app g;
 
@@ -1191,9 +1192,13 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "-V") || !strcmp(argv[i], "--version")) return printf("OctoSkim %s\nDesigned and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code\n", OCTOSKIM_VERSION), 0;
     fprintf(stderr, "OctoSkim %s - designed and tested by VE6KDX, code written by Claude (Anthropic) using Claude Code\n", OCTOSKIM_VERSION);
-    config_migrate_old(g.cfg_path);
     const bool had_file = config_load(&g.cfg, g.cfg_path) == 0;
     if (!had_file) g.cfg.setup_done = false; // a new install: the page opens the setup
+    {
+        char def[512];
+        config_default_path(def, sizeof(def));
+        update_start(g.cfg_path, !strcmp(def, g.cfg_path)); // reads (and clears) the "just updated" flag first
+    }
     const char *env = getenv("SSDR_RADIO_ADDRESS");
     if (env && !g.cfg.host[0]) config_set(&g.cfg, "host", env);
 
@@ -1305,7 +1310,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 #ifdef _WIN32
-    else if (g.cfg.http_port > 0 && !g.no_browser) { // open the page, as there's no other window to look at
+    else if (g.cfg.http_port > 0 && !g.no_browser && !update_just_updated()) { // open the page, as there's no other window to look at
         char url[64];
         snprintf(url, sizeof(url), "http://localhost:%d/", g.cfg.http_port);
         ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);

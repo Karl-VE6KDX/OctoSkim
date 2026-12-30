@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform.h"
-#include <dirent.h>
 #include <sys/stat.h>
 
 #include "json.h"
@@ -28,6 +27,7 @@ void config_defaults(struct config *c) {
     snprintf(c->keep_slice, sizeof(c->keep_slice), "A");
     c->multiflex = 1;
     snprintf(c->modules, sizeof(c->modules), "wspr,ft8");
+    c->update_check = true;
     c->setup_done = true; // main() clears it when there is no settings file yet
     c->max_slices = 8;
     c->narrow_filter = true;
@@ -117,62 +117,6 @@ void config_default_path(char *out, size_t len) {
     const char *home = getenv("HOME");
     if (xdg && xdg[0]) snprintf(out, len, "%s/octoskim/octoskim.conf", xdg);
     else snprintf(out, len, "%s/.config/octoskim/octoskim.conf", home ? home : ".");
-}
-
-/// OctoSkim was called FlexSkim up to 0.31.0. On the first start after the rename, copy the old settings folder's files
-/// (settings, country file, SCP list, panadapter notes...) into the new one, so nothing has to be set up again. The old
-/// folder is left as it was, so an older FlexSkim still finds its own settings. Sub-folders (saved slot audio) are not
-/// copied. Returns 1 when settings were copied.
-int config_migrate_old(const char *new_path) {
-    FILE *t = fopen(new_path, "rb");
-    if (t) { fclose(t); return 0; }
-    char olddir[1024], newdir[1024];
-#ifdef _WIN32
-    const char *appdata = getenv("APPDATA");
-    if (!appdata || !appdata[0]) return 0;
-    snprintf(olddir, sizeof(olddir), "%s\\FlexSkim", appdata);
-    snprintf(newdir, sizeof(newdir), "%s\\OctoSkim", appdata);
-#else
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
-    if (xdg && xdg[0]) { snprintf(olddir, sizeof(olddir), "%s/flexskim", xdg); snprintf(newdir, sizeof(newdir), "%s/octoskim", xdg); }
-    else { snprintf(olddir, sizeof(olddir), "%s/.config/flexskim", home ? home : "."); snprintf(newdir, sizeof(newdir), "%s/.config/octoskim", home ? home : "."); }
-#endif
-    // only for the default place: a --config path elsewhere is left alone
-    const size_t nl = strlen(newdir);
-    if (strncmp(new_path, newdir, nl) != 0 || (new_path[nl] != '/' && new_path[nl] != '\\')) return 0;
-    char oldconf[1100];
-    snprintf(oldconf, sizeof(oldconf), "%s%cflexskim.conf", olddir, OCTOSKIM_PATH_SEP);
-    t = fopen(oldconf, "rb");
-    if (!t) return 0;
-    fclose(t);
-    DIR *d = opendir(olddir);
-    if (!d) return 0;
-    make_dir(newdir);
-    int n = 0;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
-        char src[1400], dst[1400];
-        snprintf(src, sizeof(src), "%s%c%s", olddir, OCTOSKIM_PATH_SEP, e->d_name);
-        struct stat st;
-        if (stat(src, &st) || !S_ISREG(st.st_mode)) continue;
-        const char *name = strcmp(e->d_name, "flexskim.conf") ? e->d_name : "octoskim.conf";
-        snprintf(dst, sizeof(dst), "%s%c%s", newdir, OCTOSKIM_PATH_SEP, name);
-        FILE *in = fopen(src, "rb");
-        if (!in) continue;
-        FILE *out = fopen(dst, "wb");
-        if (!out) { fclose(in); continue; }
-        char buf[65536];
-        size_t k;
-        while ((k = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, k, out);
-        fclose(in);
-        fclose(out);
-        ++n;
-    }
-    closedir(d);
-    fprintf(stderr, "[config] OctoSkim used to be called FlexSkim: copied %d file(s) of its settings from %s to %s\n", n, olddir, newdir);
-    return 1;
 }
 
 static bool parse_bool(const char *v) {
@@ -388,6 +332,9 @@ int config_set(struct config *c, const char *key, const char *v) {
     if (!strcmp(key, "kiwi_only")) return c->kiwi_only = parse_bool(v), 0;
     if (!strcmp(key, "kiwi_skip")) return c->kiwi_skip = parse_bool(v), 0;
     if (!strcmp(key, "flex_cal_auto")) return c->flex_cal_auto = parse_bool(v), 0;
+    if (!strcmp(key, "web_hosts")) return snprintf(c->web_hosts, sizeof(c->web_hosts), "%s", v), 0;
+    if (!strcmp(key, "update_check")) return c->update_check = parse_bool(v), 0;
+    if (!strcmp(key, "update_auto")) return c->update_auto = parse_bool(v), 0;
     if (!strcmp(key, "kiwi_nocal")) return c->kiwi_nocal = parse_bool(v), 0;
     if (!strcmp(key, "kiwi_ch")) {
         if (strlen(v) >= sizeof(c->kiwi_ch)) return -1;
@@ -781,6 +728,8 @@ int config_save(const struct config *c, const char *path) {
     fprintf(f, "ag=%d\nag_host=%s\nag_map=%s\n", c->ag, c->ag_host, c->ag_map);
     fprintf(f, "ant_info=%s\n", c->ant_info);
     fprintf(f, "kiwi_host=%s\nkiwi_pass=%s\nkiwi_ch=%s\nkiwi_only=%d\nkiwi_nocal=%d\nkiwi_skip=%d\nflex_cal_auto=%d\n", c->kiwi_host, c->kiwi_pass, c->kiwi_ch, c->kiwi_only, c->kiwi_nocal, c->kiwi_skip, c->flex_cal_auto);
+    fprintf(f, "update_check=%d\nupdate_auto=%d\n", c->update_check, c->update_auto);
+    if (c->web_hosts[0]) fprintf(f, "web_hosts=%s\n", c->web_hosts);
     fprintf(f, "wspr_deep=%d\nwspr60=%s\nlf630=%s\nlf2200=%s\n", c->wspr_deep, c->wspr60, c->lf630, c->lf2200);
     fprintf(f, "ftx=%d\nftx_depth=%d\n", c->ftx, c->ftx_depth);
     fprintf(f, "psk=%d\ntelnet_port=%d\nwsjtx_udp=%s\n", c->psk, c->telnet_port, c->wsjtx_udp);
@@ -861,6 +810,8 @@ int config_to_json(const struct config *c, char *out, size_t len) {
     jbuf_kv_bool(&j, "kiwi_nocal", c->kiwi_nocal);
     jbuf_kv_bool(&j, "kiwi_skip", c->kiwi_skip);
     jbuf_kv_bool(&j, "flex_cal_auto", c->flex_cal_auto);
+    jbuf_kv_bool(&j, "update_check", c->update_check);
+    jbuf_kv_bool(&j, "update_auto", c->update_auto);
     jbuf_kv_bool(&j, "scp", c->scp);
     jbuf_kv_str(&j, "adif_path", c->adif_path);
     jbuf_kv_str(&j, "lotw_path", c->lotw_path);

@@ -1274,6 +1274,28 @@ static void tune_slice(int idx, double mhz, const char *why) {
                 why ? " " : "", why ? why : "", rc ? "no response, " : "", rc ? 0 : code, rc ? "" : msg);
 }
 
+/// After the Flex's frequency offset ("radio set freq_error_ppb") changes (0.40.0). The radio applies a new offset
+/// only when a slice or panadapter is next tuned (VE6KDX 30-Dec: the reading stayed at +601 ppb until the next band-set
+/// swap, then read 0), so step each of OctoSkim's own slices and IQ panadapters 10 Hz away and straight back.
+void session_retune_all(void) {
+    const int n = atomic_load(&g.nch);
+    for (int i = 0; i < n; ++i) {
+        const struct channel *c = &g.ch[i];
+        if (c->kiwi || c->slice_idx < 0 || c->slice_idx >= 16) continue;
+        const int64_t want = atomic_load(&g.want_hz[c->slice_idx]);
+        const double mhz = (want > 0 ? want : atomic_load(&c->dial_hz)) / 1e6;
+        if (mhz <= 0) continue;
+        flex_api_send(&g.api, "slice tune %d %.6f", c->slice_idx, mhz + 0.00001);
+        flex_api_send(&g.api, "slice tune %d %.6f", c->slice_idx, mhz);
+    }
+    for (int k = 0; k < iq_count(); ++k) {
+        const struct iq_stream *s = iq_get(k);
+        if (!s || !s->pan || s->centre_mhz <= 0) continue;
+        flex_api_send(&g.api, "display pan set 0x%08X center=%.6f", s->pan, s->centre_mhz + 0.00001);
+        flex_api_send(&g.api, "display pan set 0x%08X center=%.6f", s->pan, s->centre_mhz);
+    }
+}
+
 /// Puts OctoSkim's own slices back on their frequency and in DIGU when the radio reports otherwise. 15 s apart for the
 /// first two tries, then at most once a minute per slice, and only 5 times per session, so OctoSkim never fights someone who moves the slice on purpose.
 static void fix_moved_slices(void) {
@@ -1872,6 +1894,7 @@ static bool swap_in_place(const struct config *nw_in) {
         iq_geometry(q, run->iq_rate, false, &rate, &half, &centre);
         const bool new_a = strcmp(s->ant, q->ant) != 0;
         flex_api_send(&g.api, "display pan set 0x%08X center=%.6f bandwidth=%.6f", s->pan, centre, rate / 1e6);
+        s->centre_mhz = centre; // kept current for session_retune_all()
         if (new_a) flex_api_send(&g.api, "display pan set 0x%08X rxant=%s", s->pan, q->ant);
         if (rate != s->rate_set) iq_cmd(s, NULL, 0, "stream set 0x%08X daxiq_rate=%d", s->stream_id, rate);
         const char *was = iqp[k].band;

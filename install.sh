@@ -21,7 +21,6 @@ echo "== Installing $(basename "$DEB") =="
 sudo apt-get install -y "./$(basename "$DEB")"
 # Carry over settings from an earlier run from the terminal.
 OLD="$HOME/.config/octoskim/octoskim.conf"
-[ -f "$OLD" ] || OLD="$HOME/.config/flexskim/flexskim.conf"   # OctoSkim was called FlexSkim up to 0.31.0
 NEW=/var/lib/octoskim/.config/octoskim/octoskim.conf
 if [ -f "$OLD" ] && ! sudo test -f "$NEW"; then
     sudo install -D -o octoskim -g octoskim -m 644 "$OLD" "$NEW"

@@ -79,7 +79,7 @@ function askPassword(why) {
     $("pwForm").onsubmit = async ev => {
       ev.preventDefault();
       let r, j;
-      try { r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "pw=" + encodeURIComponent(inp.value) }); j = await r.json(); }
+      try { r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "X-OctoSkim": "1" }, body: "pw=" + encodeURIComponent(inp.value) }); j = await r.json(); }
       catch (e) { $("pwMsg").textContent = "Couldn't reach OctoSkim."; return; }
       if (!r.ok || !j.ok) { $("pwMsg").textContent = j.error || "Wrong password"; inp.select(); return; }
       if (j.token) localStorage.setItem("fsToken", j.token);
@@ -92,7 +92,7 @@ function askPassword(why) {
 async function post(path, body) {
   let r;
   try {
-    r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...authHeader() }, body: body || "" });
+    r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "X-OctoSkim": "1", ...authHeader() }, body: body || "" });
   } catch (e) { toast("Couldn't reach OctoSkim. Is it still running?"); return { ok: false, error: "network" }; }
   const j = await r.json().catch(() => ({ ok: r.ok }));
   if (r.status === 401 && !post.retry) { // password needed (0.28.0): ask once, then try again

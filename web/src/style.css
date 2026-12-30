@@ -218,6 +218,8 @@
   #form .inl label.chk { align-items: center; } #form .inl label.chk > input { margin: 0; }
   .inl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .clgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .updbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 5px 14px; background: #13283d; border-bottom: 1px solid #24507a; font-size: 13px; }
+  .updbar.hidden { display: none; }
   .plannote { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: #13283d; border: 1px solid #24507a; font-size: 13px; }
   .plannote a { color: var(--accent); }
   /* schedule page */
@@ -511,6 +513,8 @@ table.agt tr.agon td:nth-child(2) { color: var(--ok); font-weight: 600; }
   .qhelp:hover { border-color: var(--accent); color: var(--accent) !important; }
   .gl { border-bottom: 1px dotted #9fb3c8; cursor: help; position: relative; outline: none; }
   .gl:hover::after, .gl:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 1.5em; z-index: 70; width: min(320px, 80vw); background: #0b1117; color: var(--text); border: 1px solid var(--accent); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; font-weight: 400; line-height: 1.4; white-space: normal; box-shadow: 0 8px 24px rgba(0,0,0,.5); pointer-events: none; }
+  details.more { margin-top: 6px; } details.more > summary { cursor: pointer; color: var(--accent); margin: 4px 0 6px; font-size: .92em; }
+  .wzmore { margin-top: 8px; } .wzmore summary { cursor: pointer; color: var(--accent, #4aa3df); margin-bottom: 6px; }
   .modgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
   .modcard { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); }
   .modcard b { display: block; font-size: 14px; } .modcard small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 2px; line-height: 1.35; }

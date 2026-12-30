@@ -359,5 +359,7 @@ void udp_register(void);
 void web_handler(const struct http_request *req, struct http_response *resp);
 /// Starts the "Keep the Flex on frequency" loop (0.39.1, webapi.c).
 void webapi_cal_start(void);
+/// Steps OctoSkim's slices and IQ panadapters 10 Hz and back so a new Flex frequency offset takes effect (session.c).
+void session_retune_all(void);
 void wspr_tap(void *user, const float *iq, size_t frames);
 int wspr_threads_for(const struct config *cfg);

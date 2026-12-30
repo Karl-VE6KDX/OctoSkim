@@ -457,12 +457,16 @@ static struct fc_rec fc_kiwi[FC_KEEP], fc_flex[FC_KEEP];
 static int fc_kh, fc_fh;
 static double fc_ppb[FC_MATCH], fc_mhz[FC_MATCH];
 static int fc_n, fc_head;
-static int64_t fc_last;
+static int64_t fc_last, fc_min_slot; // slots that started before the last reset are skipped
 static pthread_mutex_t fc_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void fc_add(bool kiwi, const struct ftx_decode *d) {
     if (strcmp(d->mode, "FT8") && strcmp(d->mode, "FT4")) return;
     pthread_mutex_lock(&fc_lock);
+    if (d->slot < fc_min_slot) {
+        pthread_mutex_unlock(&fc_lock);
+        return;
+    }
     struct fc_rec *mine = kiwi ? fc_kiwi : fc_flex, *other = kiwi ? fc_flex : fc_kiwi;
     int *h = kiwi ? &fc_kh : &fc_fh;
     struct fc_rec *r = &mine[*h];
@@ -488,7 +492,7 @@ static void fc_add(bool kiwi, const struct ftx_decode *d) {
 /// Forgets the frequency-check matches (after the Flex's frequency offset changed, the old ones are out of date).
 void kiwi_fc_reset(void) {
     pthread_mutex_lock(&fc_lock);
-    fc_n = 0, fc_head = 0;
+    fc_n = 0, fc_head = 0, fc_min_slot = (int64_t) time(NULL);
     for (int i = 0; i < FC_KEEP; ++i) fc_kiwi[i].slot = fc_flex[i].slot = 0;
     pthread_mutex_unlock(&fc_lock);
 }

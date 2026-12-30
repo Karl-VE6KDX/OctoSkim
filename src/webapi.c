@@ -63,6 +63,7 @@
 #include "vita49.h"
 #include "web_assets.h"
 #include "wsprnet.h"
+#include "update.h"
 #include "kiwi.h"
 
 #include "app.h"
@@ -556,6 +557,8 @@ static bool cal_set(int ppb, char *why, size_t n) {
         return false;
     }
     fprintf(stderr, "[web-888] Flex frequency offset set to %d ppb\n", ppb);
+    session_retune_all(); // the radio applies the offset at the next tune
+    sleep_ms(500);
     kiwi_fc_reset();
     return true;
 }
@@ -681,9 +684,42 @@ static void cal_json(struct jbuf *j) {
     jbuf_raw(j, "}");
 }
 
+/// The Host a browser asked for is this PC (0.40.0): an address, "localhost", or this computer's own name, with or
+/// without a domain (octopc, octopc.local, octopc.lan). Anything else is a DNS-rebinding page that made its own name
+/// point here to read OctoSkim's answers.
+static bool host_ok(const char *h) {
+    if (!h[0] || h[0] == '[' || !strcasecmp(h, "localhost")) return true;
+    bool ip = true;
+    for (const char *c = h; *c; ++c)
+        if (!isdigit((unsigned char) *c) && *c != '.') ip = false;
+    if (ip) return true;
+    // names added by hand in the settings file (web_hosts=), for a VPN or DNS name of the operator's own
+    char extra[256];
+    snprintf(extra, sizeof(extra), "%s", g.cfg.web_hosts);
+    for (char *sv = NULL, *t = strtok_r(extra, ", ", &sv); t; t = strtok_r(NULL, ", ", &sv))
+        if (!strcasecmp(h, t)) return true;
+    char me[128] = "";
+    if (gethostname(me, sizeof(me)) != 0 || !me[0]) return false;
+    me[strcspn(me, ".")] = '\0';
+    const size_t n = strlen(me);
+    return !strncasecmp(h, me, n) && (h[n] == '\0' || h[n] == '.');
+}
+
 void web_handler(const struct http_request *req, struct http_response *resp) {
     const bool get = !strcmp(req->method, "GET") || !strcmp(req->method, "HEAD");
     const bool post = !strcmp(req->method, "POST");
+
+    // Cross-site protection (0.40.0). A web page elsewhere can make the browser send a plain form to OctoSkim, and
+    // this PC never needs a password, so every change must carry the X-OctoSkim header that only OctoSkim's own page
+    // adds (another site can't add a header without OctoSkim allowing it, which it never does).
+    if (!host_ok(req->host)) {
+        respond_text(resp, 403, "text/plain", "OctoSkim answers only to this computer's address or name.");
+        return;
+    }
+    if (post && !req->own_page) {
+        respond_text(resp, 403, "application/json", "{\"ok\":false,\"error\":\"Refused: this change didn't come from OctoSkim's page\"}");
+        return;
+    }
 
     if (get && (!strcmp(req->path, "/") || !strcmp(req->path, "/index.html"))) {
         resp->content_type = "text/html; charset=utf-8";
@@ -840,6 +876,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         ag_json(&j);
         kiwi_json(&j);
         cal_json(&j);
+        update_json(&j);
         if (n_active_streams() > 0) jbuf_kv_num(&j, "radio_clock_offset_s", atomic_load(&g.radio_clock_off_us) / 1e6, 3);
         {
             int worst = -1, mins = 0;
@@ -1057,7 +1094,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
     if (post && !strcmp(req->path, "/api/config")) {
         static const char *keys[] = {"host",   "station",       "slices", "first_dax", "gain",
                                      "decoders", "wspr_threads", "call",        "grid",   "upload",    "manage_slices",
-                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "flex_cal_auto", "modules", "setup_done"};
+                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "flex_cal_auto", "update_check", "update_auto", "modules", "setup_done"};
         pthread_mutex_lock(&g.cfg_lock);
         struct config c = g.cfg;
         pthread_mutex_unlock(&g.cfg_lock);
@@ -1122,6 +1159,19 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         apply_settings(&c);
         respond_text(resp, 200, "application/json",
                      saved ? "{\"ok\":true}" : "{\"ok\":true,\"warning\":\"Applied, but the settings file could not be saved\"}");
+        return;
+    }
+    if (post && !strcmp(req->path, "/api/update")) { // "Check now" / "Update now" (0.40.0)
+        char act[16] = "";
+        static char out[300];
+        char why[200] = "";
+        http_param(req->body, "action", act, sizeof(act));
+        if (!strcmp(act, "install")) update_install(why, sizeof(why));
+        else update_check_now();
+        if (why[0]) {
+            snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"%s\"}", why);
+            respond_text(resp, 400, "application/json", out);
+        } else respond_text(resp, 200, "application/json", "{\"ok\":true}");
         return;
     }
     if (post && !strcmp(req->path, "/api/flex_cal")) { // "Correct the Flex" / "Put it back" on the Web-888 page

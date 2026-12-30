@@ -39,10 +39,15 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
   const nav = async where => { await p.evaluate(w => goTo(w), where); await p.waitForTimeout(500); };
   const errCheck = what => { ok(errs.length === 0, `${what}: no script errors${errs.length ? " (" + errs.join(" | ") + ")" : ""}`); errs.length = 0; };
 
-  await p.request.post(BASE + "/api/stop");
+  await p.request.post(BASE + "/api/stop", { headers: { "x-octoskim": "1" } });
   await p.goto(BASE + "/"); await p.waitForTimeout(2500);
   await p.evaluate(() => { const d = document.getElementById("setupDlg"); if (d) d.classList.add("hidden"); });
   const base = await cfgNow();
+  // 0.40.0: rarely used rows start folded under "More settings"; open them for the rest of the walk
+  await nav("settings/bands");
+  ok(!(await p.isVisible("#slice_agc")), "rarely used settings start folded under More settings");
+  await p.click('fieldset[data-sec="bands"] details.more > summary');
+  ok(await p.$$eval("details.more", ds => ds.every(d => d.open)), "opening one More settings opens them all");
   // uploads and the iGate need a call and grid
   if (!base.call || !base.grid) {
     await nav("settings/station");
@@ -157,7 +162,7 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
     await p.evaluate(h => { document.getElementById("kiwi_host").value = h; }, hostWas);
     await set("both");
     const body = new URLSearchParams({ kiwi_host: all.kiwi_host || "", kiwi_ch: all.kiwi_ch || "", kiwi_only: all.kiwi_only ? 1 : 0, modules: all.modules });
-    await p.request.post(BASE + "/api/config", { data: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    await p.request.post(BASE + "/api/config", { data: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", "x-octoskim": "1" } });
     await p.goto(BASE + "/#status"); await p.reload(); await p.waitForTimeout(2500); // a new hash alone doesn't reload the form
     await p.evaluate(() => { const d = document.getElementById("setupDlg"); if (d) d.classList.add("hidden"); });
     ok(diff(all, await cfgNow()).length === 0, `receivers back as before ${JSON.stringify(diff(all, await cfgNow()))}`);
@@ -183,7 +188,7 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
 
   if (!NO_RUN) {
     console.log("Start, live change, band change, Stop");
-    await p.request.post(BASE + "/api/start");
+    await p.request.post(BASE + "/api/start", { headers: { "x-octoskim": "1" } });
     let st;
     for (let i = 0; i < 40; i++) { await p.waitForTimeout(1000); st = await api("/api/state"); if (st.run === "running") break; }
     ok(st.run === "running", `Start: running (${st.message})`);
@@ -203,15 +208,28 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
       st = await api("/api/state");
       ok(st.run === "running", `still running after the band change (${st.message})`);
     }
-    await p.request.post(BASE + "/api/stop");
+    await p.request.post(BASE + "/api/stop", { headers: { "x-octoskim": "1" } });
     for (let i = 0; i < 20; i++) { await p.waitForTimeout(500); st = await api("/api/state"); if (st.run !== "running") break; }
     ok(st.run !== "running", "Stop: stopped");
+  }
+
+  // 0.40.0: cross-site protection, Updates page, the Flex frequency choice
+  {
+    const r1 = await p.request.post(BASE + "/api/stop", { failOnStatusCode: false });
+    ok(r1.status() === 403, `a change without OctoSkim's header is refused (HTTP ${r1.status()})`);
+    const r2 = await p.request.get(BASE + "/api/config", { headers: { host: "evil.example.com" }, failOnStatusCode: false });
+    ok(r2.status() === 403, `a request addressed to another site's name is refused (HTTP ${r2.status()})`);
+    await nav("settings/updates");
+    ok(await p.isVisible("#update_check") && /OctoSkim \d/.test(await p.textContent("#updRunning")), "Settings > Updates shows the version and the daily-check tick");
+    const u = (await api("/api/status")).update;
+    ok(u && u.running && typeof u.newer === "boolean", "status carries the update state");
+    ok(await p.$$eval("#kiwi_fcal option", o => o.length) === 3, "the Flex frequency choice has Off, Show and Keep corrected");
   }
 
   // put the settings back as found
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(base)) if (typeof v !== "object") body.set(k, typeof v === "boolean" ? (v ? 1 : 0) : v);
-  await p.request.post(BASE + "/api/config", { data: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+  await p.request.post(BASE + "/api/config", { data: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", "x-octoskim": "1" } });
   errCheck("end");
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) console.log("Failed:\n  " + failures.join("\n  "));
