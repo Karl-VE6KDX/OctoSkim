@@ -297,9 +297,11 @@ void ftx_json(struct jbuf *j, int max) {
         if (!c->lf[0].period) continue;
         const int64_t dial = atomic_load(&c->dial_hz);
         char d[64];
-        snprintf(d, sizeof(d), "Slice %c, %.4f MHz, FST4-%d", c->letter, dial / 1e6, c->lf[0].period);
+        if (c->kiwi) snprintf(d, sizeof(d), "Web-888, %.4f MHz, FST4-%d", dial / 1e6, c->lf[0].period); // 0.39.1
+        else snprintf(d, sizeof(d), "Slice %c, %.4f MHz, FST4-%d", c->letter, dial / 1e6, c->lf[0].period);
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", dial < 300000 ? "2200" : "630");
+        if (c->kiwi) jbuf_kv_str(j, "rx", "Web-888");
         jbuf_kv_str(j, "modes", d);
         jbuf_kv_str(j, "source", "lf");
         jbuf_item_end(j);

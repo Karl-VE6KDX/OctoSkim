@@ -2037,10 +2037,11 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
     struct kiwi_plan p[KIWI_MAX];
     const int np = kiwi_parse(cfg->kiwi_ch, config_wspr60(cfg), p, KIWI_MAX);
     const bool m_w = config_module_on(cfg, "wspr"), m_ft = config_module_on(cfg, "ft8");
-    const bool m_cw = cfg->cw_decode, m_rt = cfg->rtty;
+    const bool m_cw = cfg->cw_decode, m_rt = cfg->rtty, m_lf = config_module_on(cfg, "fst4") && fst4_available();
     for (int j = 0; j < np; ++j) {
         struct kiwi_plan *k = &p[j];
         k->w = k->w && m_w, k->f8 = k->f8 && m_ft, k->f4 = k->f4 && m_ft, k->cw = k->cw && m_cw, k->rtty = k->rtty && m_rt;
+        k->fw = k->fw && m_lf, k->fs = k->fs && m_lf;
         char skipped[48] = "";
         // Both by default (VE6KDX 28-Dec: to see which antenna and receiver does better; WSPRnet and PSKReporter
         // get one report per station). Ticked "leave to the Flex": the Flex's modes are skipped here.
@@ -2051,8 +2052,10 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
                 const char *b = c->slice_idx >= 0 ? iq_band_of((double) atomic_load(&c->dial_hz) / 1e6) : c->iq_band;
                 // 630 and 2200 m aren't IQ bands: there the WSPR dial says it (VE6KDX 28-Dec: both ran twice)
                 const bool same_w = llabs(atomic_load(&c->dial_hz) - llround(k->wmhz * 1e6)) < 500;
-                if (same_w && !c->ftx_mode && !c->no_wspr && k->w) {
-                    k->w = false, strcat(skipped, " WSPR");
+                if (same_w && !c->ftx_mode) {
+                    if (!c->no_wspr && k->w) k->w = false, strcat(skipped, " WSPR");
+                    if (c->lf[0].period && k->fs) k->fs = false, strcat(skipped, " FST4");
+                    if (c->lf[1].period && k->fw) k->fw = false, strcat(skipped, " FST4W");
                     continue;
                 }
                 if (!b || strcmp(b, k->band)) continue;
@@ -2077,10 +2080,16 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
         fprintf(stderr, "[web-888] %s; planning for 12 kHz channels, the narrowest\n", note[0] ? note : "no answer");
         rate = 12000;
     } else fprintf(stderr, "[web-888] %s has %d kHz channels\n", cfg->kiwi_host, rate / 1000);
+    // As many channels as the receiver has (its /status page; 0.39.1), at most KIWI_MAX.
+    int in_use = -1;
+    const int rx_chans = kiwi_channels(&in_use);
+    const int maxch = rx_chans > 0 && rx_chans < KIWI_MAX ? rx_chans : KIWI_MAX;
+    if (rx_chans > 0)
+        fprintf(stderr, "[web-888] the receiver has %d channels, %d in use now\n", rx_chans, in_use < 0 ? 0 : in_use);
     struct kiwi_plan sp[KIWI_MAX];
     char dropped[96];
-    int ns = kiwi_split(p, np, rate, sp, KIWI_MAX, dropped, sizeof(dropped));
-    if (dropped[0]) fprintf(stderr, "[web-888] no channels left for: %s (OctoSkim opens at most %d)\n", dropped, KIWI_MAX);
+    int ns = kiwi_split(p, np, rate, sp, maxch, dropped, sizeof(dropped));
+    if (dropped[0]) fprintf(stderr, "[web-888] no channels left for: %s (the receiver has %d)\n", dropped, maxch);
     // Frequency check: FT8 on a band the Flex decodes FT8 on too, only to compare the two (the Web-888 is GPS-locked).
     if (with_flex && !cfg->kiwi_nocal && config_module_on(cfg, "ft8")) {
         // The highest band the Flex has FT8 on: FT8 frequencies come in 1 Hz steps, so 1 Hz is 550 ppb on 160 m
@@ -2103,10 +2112,10 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
             kiwi_centre(&t, rate, left, sizeof(left));
             if (!left[0]) t.check = true, sp[j] = t, merged = j;
         }
-        if (cb && merged < 0 && ns < KIWI_MAX) {
+        if (cb && merged < 0 && ns < maxch) {
             struct kiwi_plan t;
             if (kiwi_parse(cb, config_wspr60(cfg), &t, 1) == 1) {
-                t.w = t.f4 = t.cw = t.rtty = false;
+                t.w = t.f4 = t.cw = t.rtty = t.fw = t.fs = false;
                 t.f8 = t.check = true;
                 sp[ns++] = t;
             }
@@ -2115,9 +2124,9 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
     }
     for (int j = 0; j < ns; ++j) {
         struct kiwi_plan *k = &sp[j];
-        if (!k->w && !k->f8 && !k->f4 && !k->cw && !k->rtty) continue;
+        if (!k->w && !k->f8 && !k->f4 && !k->cw && !k->rtty && !k->fw && !k->fs) continue;
         struct channel *wc = NULL;
-        if (k->w && n < MAX_CHANNELS) {
+        if ((k->w || k->fw || k->fs) && n < MAX_CHANNELS) {
             wc = &g.ch[n];
             memset(wc, 0, sizeof(*wc));
             wc->letter = (char) ('a' + nkplan);
@@ -2132,7 +2141,7 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
             atomic_init(&wc->lost_last_min, -1);
             wc->first_full_slot = ((int64_t) time(NULL) / 120 + 1) * 120;
             if (rb_init(&wc->rb, RING_BLOCKS) != 0 || slot_assembler_init(&wc->sa, MODE_WSPR, 0.0, on_slot_complete, wc) != 0 ||
-                !(wc->job_buf = calloc(wc->sa.capture_n, sizeof(float)))) {
+                !(wc->job_buf = calloc(wc->sa.capture_n, sizeof(float))) || ((k->fw || k->fs) && !lf_setup_kiwi(wc, k->w, k->fs, k->fw))) {
                 fprintf(stderr, "out of memory\n");
                 break;
             }
@@ -2143,7 +2152,7 @@ static int add_kiwi_channels(int n, int niq, bool with_flex) {
             state_slice_mode(n, "WSPR");
             state_slice_src(n, src);
             n++;
-        } else k->w = false;
+        } else k->w = k->fw = k->fs = false;
         kplan[nkplan] = *k;
         kwch[nkplan] = wc;
         nkplan++;
@@ -2198,7 +2207,7 @@ static bool run_kiwi_only(void) {
     state_set_radio("Web-888", cfg->kiwi_host);
     const int n = add_kiwi_channels(0, 0, false);
     if (!nkplan) {
-        state_set_run(RS_ERROR, "No Web-888 bands chosen. Pick some under Settings > Web-888.");
+        state_set_run(RS_ERROR, "No Web-888 bands chosen. Tick some on the Web-888 page.");
         return false;
     }
     atomic_store(&g.nch, n);

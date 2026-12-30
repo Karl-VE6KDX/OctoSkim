@@ -22,6 +22,10 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 #include "app.h"
 #include "platform.h"
 #ifdef HAVE_CW
@@ -52,6 +56,12 @@ struct kiwi_ch {
     _Atomic uint64_t frames, frames_prev;
     _Atomic int64_t meas_rate;
     _Atomic int32_t level_cdb;
+    _Atomic int64_t true_rate;  ///< IQ samples a second the receiver really sends (0 = not measured yet)
+    double ratio;         ///< input samples per output sample of the resampler (1 = sends what it says)
+    double ratio_logged;
+    float *rbuf;          ///< resampler input, interleaved I/Q, RS_TAPS of history in front
+    size_t rlen;          ///< frames in rbuf
+    double rpos;          ///< next output's position in rbuf, in frames
     double pwr_sum;
     int64_t pwr_n;
     int64_t connected_at;
@@ -116,7 +126,10 @@ int kiwi_parse(const char *spec, double wspr60_mhz, struct kiwi_plan *out, int m
         if (!dials[di].ft4) p->f4 = false;
         p->wmhz = dials[di].wspr;
         if (!strcmp(p->band, "60") && wspr60_mhz > 5.0) p->wmhz = wspr60_mhz;
-        if (!p->w && !p->f8 && !p->f4 && !p->cw && !p->rtty) continue;
+        const bool lf = !strcmp(p->band, "630") || !strcmp(p->band, "2200");
+        p->fw = lf && (strchr(m, 'F') || strchr(m, 'f'));
+        p->fs = lf && (strchr(m, 'S') || strchr(m, 's'));
+        if (!p->w && !p->f8 && !p->f4 && !p->cw && !p->rtty && !p->fw && !p->fs) continue;
         n++;
     }
     return n;
@@ -127,13 +140,14 @@ double kiwi_centre(const struct kiwi_plan *p, int rate, char *left, size_t leftl
     const int di = dial_index(p->band);
     double lo = 1e9, hi = -1e9;
     if (left && leftlen) left[0] = '\0';
-    struct { bool want; double a, b; const char *name; } seg[3] = {
-        {p->w && p->wmhz > 0, p->wmhz + 0.0014, p->wmhz + 0.0016, "WSPR"},
+    struct { bool want; double a, b; const char *name; } seg[4] = {
+        {(p->w || p->fw) && p->wmhz > 0, p->wmhz + 0.0014, p->wmhz + 0.0016, "WSPR"}, // FST4W shares the WSPR segment
+        {p->fs && p->wmhz > 0, p->wmhz + 0.0002, p->wmhz + 0.0029, "FST4"},
         // the same reach ftx_band_start_skip() asks for: the dial and 3.2 kHz above it, inside the channel
         {p->f8 && di >= 0, di >= 0 ? dials[di].ft8 - 0.0001 : 0, di >= 0 ? dials[di].ft8 + 0.0033 : 0, "FT8"},
         {p->f4 && di >= 0, di >= 0 ? dials[di].ft4 - 0.0001 : 0, di >= 0 ? dials[di].ft4 + 0.0033 : 0, "FT4"},
     };
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 4; ++k) {
         if (!seg[k].want) continue;
         const double nlo = fmin(lo, seg[k].a), nhi = fmax(hi, seg[k].b);
         if (nhi - nlo <= 2 * half + 1e-9) lo = nlo, hi = nhi;
@@ -354,6 +368,79 @@ static void sleep_while_running(int seconds) {
     for (int i = 0; i < seconds * 4 && atomic_load(&running); ++i) sleep_ms(250);
 }
 
+// ---------- the receiver's own status page (0.39.1) ----------
+// GET /status gives "key=value" lines (RaspSDR/server rx/rx_server_ajax.cpp, AJAX_STATUS): users_max is the channel
+// count (12 on Karl's Web-888; fewer when a public receiver keeps some for password users), users how many are in use,
+// gps_good the satellites in use, fixes_min the GPS fixes in the last minute.
+// gps=(lat, lon) and asl= are the position and height set on the receiver's admin page (Admin > Public), not the GPS fix.
+static struct { int chans, users, gps_good, fixes_min, asl; double lat, lon; bool has_ll; char sw[24]; double t; } kst;
+// The receiver's GPS as its own GPS page shows it, from "SET STATS_UPD ch=0" on the first channel once a minute: the
+// reply "MSG stats_cb={...}" (rx/rx_cmd.cpp CMD_STATS_UPD) carries gt tracked, gg good, gf fixes, gc ADC clock MHz,
+// go GPS corrections of that clock, gr the grid its WSPR/FT8 extensions use (from the GPS when "update grid from GPS"
+// is on there, else the one typed in).
+static struct { int track, good, fixes, corr; double clk; char grid[8]; double t; } kgps;
+static pthread_t st_thr;
+static bool st_started;
+
+static bool status_fetch(const char *h, int port) {
+    const int fd = tcp_connect(h, port, 4000);
+    if (fd < 0) return false;
+    char req[256];
+    snprintf(req, sizeof(req), "GET /status HTTP/1.0\r\nHost: %s:%d\r\nUser-Agent: OctoSkim\r\n\r\n", h, port);
+    char buf[4096];
+    size_t n = 0;
+    if (send_all(fd, req, strlen(req)))
+        for (long r; n < sizeof(buf) - 1 && (r = (long) recv(fd, buf + n, sizeof(buf) - 1 - n, 0)) > 0;) n += (size_t) r;
+    sock_close(fd);
+    buf[n] = '\0';
+    const char *body = strstr(buf, "\r\n\r\n");
+    if (!body || !strstr(buf, " 200")) return false;
+    int chans = 0, users = -1, gg = -1, fm = -1, asl = 0;
+    double lat = 0, lon = 0;
+    bool has_ll = false;
+    char sw[24] = "";
+    for (const char *l = body + 4; *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : l + strlen(l)) {
+        if (!strncmp(l, "users_max=", 10)) chans = atoi(l + 10);
+        else if (!strncmp(l, "users=", 6)) users = atoi(l + 6);
+        else if (!strncmp(l, "gps_good=", 9)) gg = atoi(l + 9);
+        else if (!strncmp(l, "fixes_min=", 10)) fm = atoi(l + 10);
+        else if (!strncmp(l, "gps=", 4)) {
+            char t[96];
+            snprintf(t, sizeof(t), "%.*s", (int) strcspn(l + 4, "\r\n"), l + 4);
+            for (char *q; (q = strstr(t, "%2C")) || (q = strstr(t, "%20"));) *q = q[2] == 'C' ? ',' : ' ', memmove(q + 1, q + 3, strlen(q + 3) + 1);
+            // the receiver's default (Tauranga) and the "not set" places mean nobody entered one
+            has_ll = sscanf(t, " (%lf , %lf)", &lat, &lon) == 2 && (lat != 0 || lon != 0) && fabs(lat) <= 90 && fabs(lon) <= 180
+                     && !(fabs(lat + 37.63112) < 1e-4 && fabs(lon - 176.17221) < 1e-4) && !(lat == -69.0 && lon == 90.0);
+        } else if (!strncmp(l, "asl=", 4)) asl = atoi(l + 4);
+        else if (!strncmp(l, "sw_version=", 11)) snprintf(sw, sizeof(sw), "%.*s", (int) strcspn(l + 11, "\r\n"), l + 11);
+    }
+    if (chans <= 0 || chans > 64) return false;
+    pthread_mutex_lock(&lock);
+    kst.chans = chans, kst.users = users, kst.gps_good = gg, kst.fixes_min = fm, kst.t = now_s();
+    kst.lat = lat, kst.lon = lon, kst.has_ll = has_ll, kst.asl = asl;
+    snprintf(kst.sw, sizeof(kst.sw), "%s", sw);
+    pthread_mutex_unlock(&lock);
+    return true;
+}
+
+/// Reads /status once a minute while the channels run (GPS and the channels in use change).
+static void *status_main(void *arg) {
+    (void) arg;
+    while (atomic_load(&running)) {
+        status_fetch(k_host, k_port);
+        sleep_while_running(60);
+    }
+    return NULL;
+}
+
+int kiwi_channels(int *in_use) {
+    pthread_mutex_lock(&lock);
+    const int n = kst.chans;
+    if (in_use) *in_use = kst.users;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
 // ---------- frequency check (0.39.0) ----------
 // The Web-888 corrects its clock from GPS, so an FT8 message both receivers decode in the same slot shows how far
 // the Flex's frequency is off: (Flex - Web-888) / frequency, in parts per billion.
@@ -396,6 +483,37 @@ static void fc_add(bool kiwi, const struct ftx_decode *d) {
         break;
     }
     pthread_mutex_unlock(&fc_lock);
+}
+
+/// Forgets the frequency-check matches (after the Flex's frequency offset changed, the old ones are out of date).
+void kiwi_fc_reset(void) {
+    pthread_mutex_lock(&fc_lock);
+    fc_n = 0, fc_head = 0;
+    for (int i = 0; i < FC_KEEP; ++i) fc_kiwi[i].slot = fc_flex[i].slot = 0;
+    pthread_mutex_unlock(&fc_lock);
+}
+
+static int cmp_dbl(const void *a, const void *b);
+
+/// The check now: median ppb (+ = the Flex reads high), the middle half's spread, and how many matches.
+int kiwi_fc_now(double *ppb, double *spread) {
+    pthread_mutex_lock(&fc_lock);
+    const int n = fc_n;
+    double v[FC_MATCH];
+    memcpy(v, fc_ppb, sizeof(double) * (size_t) n);
+    pthread_mutex_unlock(&fc_lock);
+    if (!n) return 0;
+    qsort(v, (size_t) n, sizeof(double), cmp_dbl);
+    *ppb = v[n / 2], *spread = v[(n * 3) / 4] - v[n / 4];
+    return n;
+}
+
+/// The receiver's GPS has satellites and fixes now (so its frequencies are the reference).
+bool kiwi_gps_locked(void) {
+    pthread_mutex_lock(&lock);
+    const bool ok = kst.chans && kst.gps_good > 0 && kst.fixes_min > 0 && now_s() - kst.t < 300;
+    pthread_mutex_unlock(&lock);
+    return ok;
 }
 
 void kiwi_flex_decode(const struct ftx_decode *d) {
@@ -447,6 +565,80 @@ static void stop_decoders(struct kiwi_ch *c) {
 }
 #endif
 
+// ---------- rate correction (0.39.1) ----------
+// A Web-888 at "Receiver bandwidth 36 kHz" announces audio_rate=36000 but sends 36,923 IQ samples a second
+// (122.88 MHz / 3328; VE6KDX and VE6JY 29-Dec, both measured 2.6 % fast for hours). Read as 36000, every frequency
+// away from the centre is 2.6 % off and every period 2.6 % long: off-centre WSPR and FT8 never decode, CW/FT8
+// frequencies are wrong. OctoSkim measures the real rate against the PC clock and resamples each channel to the
+// rate it announced, so everything after this sees what it expects.
+#define RS_TAPS 32   // windowed-sinc length, input samples
+#define RS_PH 1024   // fractional positions in the table
+static float rs_tab[RS_PH + 1][RS_TAPS];
+static double rs_tab_ratio;
+static pthread_mutex_t rs_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static double bessel_i0(double x) {
+    double s = 1, t = 1;
+    for (int k = 1; k < 40; ++k) t *= (x / (2 * k)) * (x / (2 * k)), s += t;
+    return s;
+}
+
+/// The filter for this ratio (cut-off just inside the output's band: the receiver already filters at 47 % of its rate).
+static void rs_table(double ratio) {
+    pthread_mutex_lock(&rs_lock);
+    if (fabs(rs_tab_ratio - ratio) > 1e-4) {
+        const double fc = 0.49 / (ratio > 1 ? ratio : 1.0), beta = 8.0, i0b = bessel_i0(beta);
+        for (int ph = 0; ph <= RS_PH; ++ph) {
+            const double f = (double) ph / RS_PH;
+            double sum = 0;
+            for (int k = 0; k < RS_TAPS; ++k) {
+                const double u = (double) (k - RS_TAPS / 2 + 1) - f; // tap k is input sample n - RS_TAPS/2 + 1 + k
+                const double x = 2 * fc * u, sinc = fabs(x) < 1e-9 ? 1.0 : sin(M_PI * x) / (M_PI * x);
+                const double r = u / (RS_TAPS / 2.0);
+                const double w = fabs(r) >= 1 ? 0 : bessel_i0(beta * sqrt(1 - r * r)) / i0b;
+                rs_tab[ph][k] = (float) (sinc * w), sum += sinc * w;
+            }
+            for (int k = 0; k < RS_TAPS; ++k) rs_tab[ph][k] = (float) (rs_tab[ph][k] / sum);
+        }
+        rs_tab_ratio = ratio;
+    }
+    pthread_mutex_unlock(&rs_lock);
+}
+
+static void feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr);
+
+/// IQ at the receiver's real rate in, the announced rate out to the decoders. Passes straight through at ratio 1.
+static void rs_feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr) {
+    if (c->ratio == 1.0 || !c->rbuf) {
+        feed(c, iq, frames, wspr);
+        return;
+    }
+    const size_t cap = RS_TAPS + 16384 + 8;
+    if (c->rlen + frames > cap) frames = cap - c->rlen;
+    memcpy(c->rbuf + 2 * c->rlen, iq, sizeof(float) * 2 * frames);
+    c->rlen += frames;
+    static _Thread_local float out[2 * 16384];
+    size_t no = 0;
+    // Output at rpos needs input from floor(rpos) - RS_TAPS/2 + 1 to floor(rpos) + RS_TAPS/2.
+    while (c->rpos + RS_TAPS / 2 + 1 < (double) c->rlen && no < 16384) {
+        const size_t n = (size_t) c->rpos;
+        const double f = c->rpos - (double) n;
+        const float *h = rs_tab[(int) lround(f * RS_PH)];
+        const float *x = c->rbuf + 2 * (n - RS_TAPS / 2 + 1);
+        float i = 0, q = 0;
+        for (int k = 0; k < RS_TAPS; ++k) i += h[k] * x[2 * k], q += h[k] * x[2 * k + 1];
+        out[2 * no] = i, out[2 * no + 1] = q, no++;
+        c->rpos += c->ratio;
+    }
+    if (no) feed(c, out, no, wspr);
+    // Keep RS_TAPS frames of history before the next output.
+    const size_t keep_from = (size_t) c->rpos >= RS_TAPS ? (size_t) c->rpos - RS_TAPS + 1 : 0;
+    if (keep_from > 0) {
+        memmove(c->rbuf, c->rbuf + 2 * keep_from, sizeof(float) * 2 * (c->rlen - keep_from));
+        c->rlen -= keep_from, c->rpos -= (double) keep_from;
+    }
+}
+
 /// The IQ of one SND frame to every decoder of the channel (wspr: false for the filling of lost frames, which the
 /// WSPR tap counts itself).
 static void feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr) {
@@ -481,12 +673,18 @@ static bool run_once(struct kiwi_ch *c) {
     float *iq = malloc(sizeof(float) * 2 * 16384);
     bool fatal = false, tuned = false;
     int rate = 0;
-    int64_t last_ka = 0, last_data = (int64_t) time(NULL);
+    int64_t last_ka = 0, last_st = 0, last_data = (int64_t) time(NULL);
     uint32_t last_seq = 0;
     bool seq_known = false;
+    // Real-rate measurement: from 5 s after the first IQ (a fresh channel can start with a burst), against the PC clock.
+    double t_m0 = 0, t_iq0 = 0, last_est = 0;
+    uint64_t raw = 0;
+    if (!c->rbuf) c->rbuf = malloc(sizeof(float) * 2 * (RS_TAPS + 16384 + 8));
+    c->rlen = 0, c->rpos = RS_TAPS / 2 - 1;
     while (atomic_load(&running) && buf && iq) {
         const int64_t now = (int64_t) time(NULL);
         if (now - last_ka >= 5) ws_text(fd, "SET keepalive"), last_ka = now;
+        if (c == &chs[0] && tuned && now - last_st >= 60) ws_text(fd, "SET STATS_UPD ch=0"), last_st = now;
         if (now - last_data > (tuned ? 20 : 35)) {
             set_note(c, "no data from the receiver for 20 s");
             break;
@@ -510,13 +708,35 @@ static bool run_once(struct kiwi_ch *c) {
             const char *v;
             if ((v = strstr(m, "badp="))) {
                 const int bp = atoi(v + 5);
-                if (bp == 1) set_note(c, "the receiver refused the password (Settings > Web-888)"), fatal = true;
+                if (bp == 1) set_note(c, "the receiver refused the password (Web-888 page)"), fatal = true;
                 else if (bp == 3) set_note(c, "the receiver doesn't allow connections from this computer's address"), fatal = true;
                 else if (bp == 5)
                     set_note(c, "the receiver allows one connection per computer: set Admin > Network > \"Prevent multiple "
                                 "connections from the same IP address\" to No");
                 else if (bp) set_note(c, "the receiver is not ready (code %d)", bp);
                 if (bp) break;
+                continue;
+            }
+            if (!strncmp(m, "stats_cb=", 9)) { // the receiver's GPS (see kgps)
+                int gt = -1, gg = -1, gf = -1, go = -1;
+                double gc = 0;
+                char gr[8] = "";
+                if ((v = strstr(m, "\"gt\":"))) gt = atoi(v + 5);
+                if ((v = strstr(m, "\"gg\":"))) gg = atoi(v + 5);
+                if ((v = strstr(m, "\"gf\":"))) gf = atoi(v + 5);
+                if ((v = strstr(m, "\"go\":"))) go = atoi(v + 5);
+                if ((v = strstr(m, "\"gc\":"))) gc = atof(v + 5);
+                if ((v = strstr(m, "\"gr\":\""))) {
+                    size_t k = 0;
+                    for (v += 6; k < 6 && isalnum((unsigned char) v[k]); ++k) gr[k] = v[k];
+                    gr[k >= 4 ? k : 0] = '\0';
+                }
+                if (gt >= 0) {
+                    pthread_mutex_lock(&lock);
+                    kgps.track = gt, kgps.good = gg, kgps.fixes = gf, kgps.corr = go, kgps.clk = gc, kgps.t = now_s();
+                    snprintf(kgps.grid, sizeof(kgps.grid), "%s", gr);
+                    pthread_mutex_unlock(&lock);
+                }
                 continue;
             }
             if ((v = strstr(m, "too_busy="))) {
@@ -581,6 +801,10 @@ static bool run_once(struct kiwi_ch *c) {
             if (gap < 64) {
                 memset(iq, 0, sizeof(float) * 2 * frames);
                 for (uint32_t q = 0; q < gap; ++q) {
+                    if (c->ratio != 1.0) { // through the resampler like the IQ around it
+                        rs_feed(c, iq, frames, true);
+                        continue;
+                    }
                     if (c->wch) wspr_tap(c->wch, NULL, frames); // counted as lost, timed by the frame count
                     feed(c, iq, frames, false);
                 }
@@ -595,7 +819,35 @@ static bool run_once(struct kiwi_ch *c) {
             iq[i] = v * (1.0f / 32768.0f);
             pw += (double) iq[i] * iq[i];
         }
-        feed(c, iq, frames, true);
+        rs_feed(c, iq, frames, true);
+        {
+            const double tn = now_s();
+            if (t_iq0 == 0) t_iq0 = tn;
+            if (t_m0 == 0 && tn - t_iq0 >= 5) t_m0 = tn, raw = 0, last_est = tn;
+            else if (t_m0 > 0) {
+                raw += frames;
+                // First estimate after 30 s, then every 30 s from all of it (packet jitter averages out: 0.3 % at 30 s,
+                // 0.03 % after 5 min). Within 0.3 % of what it announced: taken as exact.
+                if (tn - t_m0 >= 30 && tn - last_est >= 30) {
+                    last_est = tn;
+                    const double est = (double) raw / (tn - t_m0), r = est / rate;
+                    const double old = c->ratio;
+                    if (fabs(r - 1) > 0.003 && fabs(r - 1) < 0.1) {
+                        if (fabs(r - c->ratio) > 0.0002) {
+                            rs_table(r);
+                            c->ratio = r;
+                        }
+                    } else if (fabs(r - 1) <= 0.003) c->ratio = 1.0;
+                    atomic_store(&c->true_rate, llround(est));
+                    // Logged when it starts or stops, or moves by 0.1 % (the estimate settles over the first minutes)
+                    if ((c->ratio == 1.0) != (old == 1.0) || fabs(c->ratio - c->ratio_logged) > 0.001) {
+                        c->ratio_logged = c->ratio;
+                        fprintf(stderr, "[web-888 %sm] the receiver sends %.0f IQ samples a second, not the %d it announces (%+.2f %%)%s\n",
+                                c->p.band, est, rate, (r - 1) * 100, c->ratio != 1.0 ? ": OctoSkim corrects it" : "");
+                    }
+                }
+            }
+        }
         pthread_mutex_lock(&lock);
         c->pwr_sum += pw / 2, c->pwr_n += (int64_t) frames;
         pthread_mutex_unlock(&lock);
@@ -652,6 +904,7 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
     fc_n = fc_head = 0;
     memset(fc_kiwi, 0, sizeof(fc_kiwi)), memset(fc_flex, 0, sizeof(fc_flex));
     pthread_mutex_unlock(&fc_lock);
+    tick_t = 0; // the next look starts counting the new channels' IQ afresh
     atomic_store(&running, true);
     for (int i = 0; i < n; ++i) {
         struct kiwi_ch *c = &chs[i];
@@ -659,11 +912,13 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
         c->p = plans[i];
         c->wch = wch ? wch[i] : NULL;
         c->fd = -1;
+        c->ratio = c->ratio_logged = 1.0;
         atomic_init(&c->level_cdb, INT32_MIN);
         c->started = pthread_create(&c->thr, NULL, ch_main, c) == 0;
         if (i < n - 1) sleep_ms(1500); // the receiver sets channels up one at a time, slowly on a Web-888
     }
     atomic_store(&nchs, n);
+    st_started = pthread_create(&st_thr, NULL, status_main, NULL) == 0;
     fprintf(stderr, "[web-888] %d channel(s) on %s port %d\n", n, k_host, k_port);
 }
 
@@ -677,21 +932,49 @@ void kiwi_stop(void) {
     }
     for (int i = 0; i < n; ++i)
         if (chs[i].started) pthread_join(chs[i].thr, NULL), chs[i].started = false;
+    for (int i = 0; i < n; ++i) free(chs[i].rbuf), chs[i].rbuf = NULL;
+    if (st_started) pthread_join(st_thr, NULL), st_started = false;
     atomic_store(&nchs, 0);
     fprintf(stderr, "[web-888] stopped\n");
 }
 
 int kiwi_count(void) { return atomic_load(&nchs); }
 
+/// Measured IQ rate and level of every channel over the time since the last look (the Status page and the Console
+/// poll every few seconds; either one keeps it going).
+static void kiwi_measure(void) {
+    static pthread_mutex_t mlock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mlock);
+    const int n = atomic_load(&nchs);
+    const double t = now_s();
+    const double span = tick_t > 0 ? t - tick_t : 0;
+    for (int i = 0; i < n; ++i) {
+        struct kiwi_ch *c = &chs[i];
+        const uint64_t fr = atomic_load(&c->frames);
+        if (span == 0) atomic_store(&c->frames_prev, fr); // first look: count from now, not from the channel's start
+        if (span >= 5) {
+            atomic_store(&c->meas_rate, (int64_t) ((double) (fr - atomic_load(&c->frames_prev)) / span));
+            atomic_store(&c->frames_prev, fr);
+            pthread_mutex_lock(&lock);
+            if (c->pwr_n > 0) atomic_store(&c->level_cdb, (int32_t) lround(1000.0 * log10(c->pwr_sum / (double) c->pwr_n + 1e-20)));
+            c->pwr_sum = 0, c->pwr_n = 0;
+            pthread_mutex_unlock(&lock);
+        }
+    }
+    if (span >= 5 || tick_t == 0) tick_t = t;
+    pthread_mutex_unlock(&mlock);
+}
+
 void kiwi_wf_json(struct jbuf *j) {
     jbuf_key(j, "kw");
     jbuf_raw(j, "[");
+    kiwi_measure();
     const int n = atomic_load(&nchs);
     for (int i = 0; i < n; ++i) {
         const struct kiwi_ch *c = &chs[i];
         char modes[48];
-        snprintf(modes, sizeof(modes), "%s%s%s%s%s", c->p.cw ? "CW " : "", c->p.rtty ? "RTTY " : "", c->p.w ? "WSPR " : "",
-                 c->p.f8 ? "FT8 " : "", c->p.f4 ? "FT4 " : "");
+        snprintf(modes, sizeof(modes), "%s%s%s%s%s%s%s", c->p.cw ? "CW " : "", c->p.rtty ? "RTTY " : "", c->p.w ? "WSPR " : "",
+                 c->p.fw ? "FST4W " : "", c->p.fs ? "FST4 " : "", c->p.f8 ? "FT8 " : "", c->p.f4 ? "FT4 " : "");
         if (modes[0]) modes[strlen(modes) - 1] = 0;
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", c->p.band);
@@ -699,6 +982,9 @@ void kiwi_wf_json(struct jbuf *j) {
         jbuf_kv_int(j, "rate_set", atomic_load(&c->rate));
         jbuf_kv_str(j, "modes", modes);
         jbuf_kv_bool(j, "check", c->p.check);
+        jbuf_kv_int(j, "rate_measured", atomic_load(&c->meas_rate)); // the Console's "IQ arriving" (0.39.1)
+        if (atomic_load(&c->true_rate)) jbuf_kv_int(j, "true_rate", atomic_load(&c->true_rate));
+        jbuf_kv_bool(j, "corrected", c->ratio != 1.0);
         const char l[2] = {c->wch ? c->wch->letter : 0, 0};
         jbuf_kv_str(j, "letter", l);
         jbuf_item_end(j);
@@ -740,33 +1026,48 @@ void kiwi_json(struct jbuf *j) {
     const int n = atomic_load(&nchs);
     jbuf_kv_str(j, "host", n ? k_host : "");
     jbuf_kv_int(j, "port", k_port);
+    pthread_mutex_lock(&lock);
+    if (kst.chans) { // from the receiver's /status page (0.39.1)
+        jbuf_kv_int(j, "rx_chans", kst.chans);
+        if (kst.users >= 0) jbuf_kv_int(j, "users", kst.users);
+        if (kst.gps_good >= 0) jbuf_kv_int(j, "gps_good", kst.gps_good);
+        if (kst.fixes_min >= 0) jbuf_kv_int(j, "fixes_min", kst.fixes_min);
+        if (kst.sw[0]) jbuf_kv_str(j, "sw", kst.sw);
+        if (kst.has_ll) {
+            jbuf_kv_num(j, "lat", kst.lat, 5);
+            jbuf_kv_num(j, "lon", kst.lon, 5);
+            jbuf_kv_int(j, "asl", kst.asl);
+        }
+    }
+    if (kgps.t > 0 && now_s() - kgps.t < 300) {
+        jbuf_kv_int(j, "gps_track", kgps.track);
+        jbuf_kv_int(j, "gps_fixes", kgps.fixes);
+        jbuf_kv_num(j, "gps_clk", kgps.clk, 6);
+        jbuf_kv_int(j, "gps_corr", kgps.corr);
+        if (kgps.grid[0]) jbuf_kv_str(j, "gps_grid", kgps.grid);
+    }
+    pthread_mutex_unlock(&lock);
     jbuf_key(j, "channels");
     jbuf_raw(j, "[");
-    const double t = now_s();
-    const double span = tick_t > 0 ? t - tick_t : 0;
+    kiwi_measure();
     for (int i = 0; i < n; ++i) {
         struct kiwi_ch *c = &chs[i];
-        const uint64_t fr = atomic_load(&c->frames);
-        if (span >= 5) { // measured rate and level over the time since the last call (the page polls every few s)
-            atomic_store(&c->meas_rate, (int64_t) ((double) (fr - atomic_load(&c->frames_prev)) / span));
-            atomic_store(&c->frames_prev, fr);
-            pthread_mutex_lock(&lock);
-            if (c->pwr_n > 0) atomic_store(&c->level_cdb, (int32_t) lround(1000.0 * log10(c->pwr_sum / (double) c->pwr_n + 1e-20)));
-            c->pwr_sum = 0, c->pwr_n = 0;
-            pthread_mutex_unlock(&lock);
-        }
         jbuf_item_begin(j);
         jbuf_kv_str(j, "band", c->p.band);
         jbuf_kv_str(j, "state", state_names[atomic_load(&c->state)]);
         jbuf_kv_int(j, "rate", atomic_load(&c->rate));
         jbuf_kv_num(j, "centre_mhz", c->centre, 6);
         jbuf_kv_int(j, "rate_measured", atomic_load(&c->meas_rate));
+        if (atomic_load(&c->true_rate)) jbuf_kv_int(j, "true_rate", atomic_load(&c->true_rate));
+        jbuf_kv_bool(j, "corrected", c->ratio != 1.0);
         const int32_t cdb = atomic_load(&c->level_cdb);
         if (cdb != INT32_MIN) jbuf_kv_num(j, "level_dbfs", cdb / 100.0, 1);
         char modes[64] = "";
 #ifdef HAVE_CW
         const char *fd = ftx_band_describe(atomic_load(&c->ftx));
-        snprintf(modes, sizeof(modes), "%s%s%s%s%s%s", c->wch && c->wch->ddc ? "WSPR " : "", fd && strstr(fd, "FT8") ? "FT8 " : "",
+        const bool wl = c->wch && c->wch->ddc;
+        snprintf(modes, sizeof(modes), "%s%s%s%s%s%s%s%s", wl && !c->wch->no_wspr ? "WSPR " : "",
+                 wl && c->wch->lf[1].period ? "FST4W " : "", wl && c->wch->lf[0].period ? "FST4 " : "", fd && strstr(fd, "FT8") ? "FT8 " : "",
                  fd && strstr(fd, "FT4") ? "FT4 " : "", atomic_load(&c->cw) ? "CW " : "", atomic_load(&c->rtty) ? "RTTY " : "",
                  c->p.check ? "(frequency check) " : "");
 #endif
@@ -779,8 +1080,6 @@ void kiwi_json(struct jbuf *j) {
         jbuf_kv_int(j, "reconnects", c->reconnects);
         jbuf_item_end(j);
     }
-    if (span >= 5) tick_t = t;
-    if (tick_t == 0) tick_t = t;
     jbuf_raw(j, "]");
     pthread_mutex_lock(&fc_lock);
     if (fc_n) {
@@ -807,10 +1106,15 @@ void kiwi_json(struct jbuf *j) {
 int kiwi_probe(const char *host, const char *password, char *note, size_t nlen) {
     static char last[128];
     static int last_rate;
-    if (last_rate && !strcmp(last, host)) return last_rate;
     char h[128];
     int port;
     parse_host(host, h, sizeof(h), &port);
+    pthread_mutex_lock(&lock);
+    kst.chans = 0; // another receiver, or this one changed
+    kgps.t = 0;
+    pthread_mutex_unlock(&lock);
+    status_fetch(h, port);
+    if (last_rate && !strcmp(last, host)) return last_rate;
     char tmp[160] = "";
     const int fd = ws_open(h, port, tmp, sizeof(tmp));
     if (fd < 0) {
@@ -860,14 +1164,15 @@ int kiwi_split(const struct kiwi_plan *in, int nin, int rate, struct kiwi_plan *
     for (int i = 0; i < nin; ++i) {
         const struct kiwi_plan *p = &in[i];
         struct kiwi_plan cur = *p;
-        cur.w = cur.f8 = cur.f4 = cur.cw = cur.rtty = false;
+        cur.w = cur.f8 = cur.f4 = cur.cw = cur.rtty = cur.fw = cur.fs = false;
         bool have = false;
-        // WSPR, FT8, FT4: as many in one channel as fit, then another channel.
+        // WSPR (with FST4W and FST4 on 630/2200 m, which share its audio), FT8, FT4: as many in one channel as fit,
+        // then another channel.
         for (int m = 0; m < 3; ++m) {
-            const bool want = m == 0 ? p->w : m == 1 ? p->f8 : p->f4;
+            const bool want = m == 0 ? p->w || p->fw || p->fs : m == 1 ? p->f8 : p->f4;
             if (!want) continue;
             struct kiwi_plan t = cur;
-            if (m == 0) t.w = true;
+            if (m == 0) t.w = p->w, t.fw = p->fw, t.fs = p->fs;
             else if (m == 1) t.f8 = true;
             else t.f4 = true;
             char left[48];
@@ -876,7 +1181,8 @@ int kiwi_split(const struct kiwi_plan *in, int nin, int rate, struct kiwi_plan *
             else {
                 KS_ADD(cur);
                 cur = *p;
-                cur.w = m == 0, cur.f8 = m == 1, cur.f4 = m == 2, cur.cw = cur.rtty = false;
+                cur.w = m == 0 && p->w, cur.fw = m == 0 && p->fw, cur.fs = m == 0 && p->fs;
+                cur.f8 = m == 1, cur.f4 = m == 2, cur.cw = cur.rtty = false;
             }
         }
         // CW and RTTY ride along where the channel reaches their segment, else get one of their own.
@@ -894,7 +1200,7 @@ int kiwi_split(const struct kiwi_plan *in, int nin, int rate, struct kiwi_plan *
         if (have) KS_ADD(cur);
         if (cw || rt) {
             struct kiwi_plan t = *p;
-            t.w = t.f8 = t.f4 = false;
+            t.w = t.f8 = t.f4 = t.fw = t.fs = false;
             t.cw = cw, t.rtty = rt;
 #ifdef HAVE_CW
             if (cw && rt) { // one channel for both if it reaches the RTTY segment from the bottom of CW

@@ -26,6 +26,13 @@ function bandOf(mhz) {
   return mhz.toFixed(3);
 }
 
+function latLonToGrid(lat, lon) { // 6-character locator
+  if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return "";
+  const x = Math.min(lon + 180, 359.9999), y = Math.min(lat + 90, 179.9999), A = 65, a = 97;
+  return String.fromCharCode(A + Math.floor(x / 20), A + Math.floor(y / 10)) + Math.floor(x % 20 / 2) + Math.floor(y % 10)
+    + String.fromCharCode(a + Math.floor(x % 2 * 12), a + Math.floor(y % 1 * 24));
+}
+
 function gridToLatLon(g) {
   if (!g || g.length < 4) return null;
   g = g.toUpperCase();
@@ -364,7 +371,11 @@ function renderCards() {
     const peak = Math.max(1, ...bars);
     const spark = bars.map((n, i) => `<i style="height:${n ? Math.max(8, 100 * n / peak) : 3}%" class="${n ? "" : "z"}" title="${hhmm(slot0 + i * 120)}: ${n} decode${n === 1 ? "" : "s"}"></i>`).join("");
     const lf = LF_KEYS[band] && cfg ? lfParse(cfg[LF_KEYS[band]]) : null;
-    const modeTag = lf ? [lf.w && "WSPR", lf.fw && "FST4W-" + lf.fw, lf.f && "FST4-" + lf.f].filter(Boolean).join(" + ") : "WSPR";
+    let modeTag = lf ? [lf.w && "WSPR", lf.fw && "FST4W-" + lf.fw, lf.f && "FST4-" + lf.f].filter(Boolean).join(" + ") : "WSPR";
+    if (/^Web-888/.test(s.src || "") && LF_KEYS[band] && cfg) { // a Web-888 channel's own modes (kiwi_ch letters W, F, S; 0.39.1)
+      const m = ((cfg.kiwi_ch || "").split(",").map(t => t.trim().split(":")).find(t => t[0].replace(/m$/, "") + "m" === band) || [])[1] || "W";
+      modeTag = [/W/i.test(m) && "WSPR", /F/i.test(m) && "FST4W-" + ((lf && lf.fw) || 120), /S/i.test(m) && "FST4-" + ((lf && lf.f) || 60)].filter(Boolean).join(" + ") || "WSPR";
+    }
     return `<div class="card cxc">
       ${cardTop({ letter: s.src ? (/^Web-888/.test(s.src) ? "888" : "IQ") : s.letter, iq: !!s.src, band, mode: modeTag, mhz: s.dial_mhz, ok: !!s.audio, fill: s.last_fill ?? null,
         tot: `${calls} station${calls === 1 ? "" : "s"}`,

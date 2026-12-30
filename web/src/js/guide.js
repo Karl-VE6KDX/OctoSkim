@@ -19,10 +19,27 @@ const MODS = [
 let modsOn = new Set(["wspr", "ft8"]);
 const modOn = m => modsOn.has(m);
 const modulesText = () => MODS.map(m => m[0]).filter(m => modsOn.has(m)).join(",");
+// What the station has (0.39.1): "flex" = just the Flex, "both" = Flex and Web-888, "kiwi" = just the Web-888.
+// Kept as the kiwi module on/off plus kiwi_only. Just a Web-888 hides everything marked flexonly.
+const FLEX_MODS = ["sched", "ag", "amp", "antennas", "aprs"];
+const rigOf = () => !modOn("kiwi") ? "flex" : $("kiwi_only").value === "1" ? "kiwi" : "both";
+function setRig(v, user) {
+  if (v === "flex") modsOn.delete("kiwi"); else modsOn.add("kiwi");
+  $("kiwi_only").value = v === "kiwi" ? "1" : "0";
+  document.querySelectorAll('.modcard[data-m="kiwi"]').forEach(c => { c.classList.toggle("on", modsOn.has("kiwi")); c.setAttribute("aria-pressed", modsOn.has("kiwi")); });
+  applyModules();
+  if (user) markDirty({ target: $("kiwi_only") });
+}
+document.querySelectorAll('input[name="rig"], input[name="rigK"]').forEach(r => r.addEventListener("change", () => {
+  if (!r.checked) return;
+  const fromTab = r.name === "rigK" && !$("tab-settings").classList.contains("hidden") && $("tab-settings").classList.contains("kiwiTab");
+  setRig(r.value, true);
+  if (fromTab && r.value === "flex") { goTo("settings/radio"); toast("The Web-888 is off now. Press Save and apply to keep it."); }
+}));
 
 function modCards(boxId) {
   $(boxId).innerHTML = MODS.map(([k, name, what]) =>
-    `<button type="button" class="modcard${modsOn.has(k) ? " on" : ""}" data-m="${k}" aria-pressed="${modsOn.has(k)}">
+    `<button type="button" class="modcard${modsOn.has(k) ? " on" : ""}${FLEX_MODS.includes(k) && boxId === "modGrid" ? " flexonly" : ""}" data-m="${k}" aria-pressed="${modsOn.has(k)}">
       <span class="sw"><i></i></span><span><b>${name}</b><small>${what}</small></span></button>`).join("");
   $(boxId).querySelectorAll(".modcard").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.m;
@@ -38,15 +55,19 @@ function modCards(boxId) {
 /// Hides everything that belongs only to switched-off modules. Called after loading and after each redraw.
 function applyModules() {
   $("tabFt").textContent = [modOn("ft8") && "FT8/FT4", modOn("fst4") && "FST4"].filter(Boolean).join("/") || "FT8/FT4";
-  document.querySelectorAll("[data-mod]").forEach(el => {
-    const on = el.dataset.mod.split(" ").some(modOn);
+  const rig = rigOf();
+  document.body.classList.toggle("rigKiwi", rig === "kiwi");
+  document.querySelectorAll('input[name="rig"], input[name="rigK"]').forEach(r => r.checked = r.value === rig);
+  document.querySelectorAll("[data-mod], .flexonly, .kiwionly, .bothonly").forEach(el => {
+    const on = (!el.dataset.mod || el.dataset.mod.split(" ").some(modOn)) && !(rig === "kiwi" && el.classList.contains("flexonly")) &&
+      !(rig !== "kiwi" && el.classList.contains("kiwionly")) && !(rig !== "both" && el.classList.contains("bothonly"));
     el.classList.toggle("modoff", !on);
   });
   // leave a page or Settings section that just disappeared
   const act = document.querySelector("#mainNav button.active");
   if (act && act.classList.contains("modoff")) firstTab().click();
   const sb = document.querySelector(`#setNav [data-sec="${setSec}"]`);
-  if (sb && sb.classList.contains("modoff")) showSec("modules");
+  if (sb && sb.classList.contains("modoff") && !$("tab-settings").classList.contains("kiwiTab")) showSec(rig === "kiwi" ? "radio" : "modules");
   if (typeof updateBandCount === "function") updateBandCount(); // the matrix hides modes of switched-off modules
   if (typeof kiwiModRows === "function") kiwiModRows();
   if (cfg && typeof refreshBandsLock === "function") { renderPlanNote(); refreshBandsLock(); } // the Schedule module on or off
@@ -60,15 +81,23 @@ function loadModules(c) {
 }
 
 // ---------- first-start setup ----------
-const WZ_STEPS = ["Radio", "Your station", "How OctoSkim uses the radio", "Modules"];
+// Pages: 0 what you have, 1 Flex address, 2 Web-888 address, 3 your station, 4 how OctoSkim uses the radio, 5 modules.
+// The steps shown follow the first answer (0.39.1): just a Web-888 skips the Flex pages.
+const WZ_PAGES = [["What you have", 0], ["Flex", 1], ["Web-888", 2], ["Your station", 3], ["How OctoSkim uses the radio", 4], ["Modules", 5]];
+const wzRig = () => (document.querySelector('#setupDlg input[name="wzRig"]:checked') || {}).value || "flex";
+const wzSteps = () => WZ_PAGES.filter(([, p]) => !((p === 1 || p === 4) && wzRig() === "kiwi") && !(p === 2 && wzRig() === "flex"));
 let wzStep = 0;
 function wzRender() {
-  $("wzSteps").innerHTML = WZ_STEPS.map((s, i) => `<span class="${i === wzStep ? "on" : i < wzStep ? "done" : ""}">${i + 1}. ${s}</span>`).join("");
-  document.querySelectorAll("#setupDlg .wzpage").forEach((p, i) => p.classList.toggle("hidden", i !== wzStep));
+  const steps = wzSteps(), page = steps[wzStep][1];
+  $("wzSteps").innerHTML = steps.map(([s], i) => `<span class="${i === wzStep ? "on" : i < wzStep ? "done" : ""}">${i + 1}. ${s}</span>`).join("");
+  document.querySelectorAll("#setupDlg .wzpage").forEach((p, i) => p.classList.toggle("hidden", i !== page));
   $("wzBack").classList.toggle("hidden", wzStep === 0);
-  $("wzNext").textContent = wzStep === WZ_STEPS.length - 1 ? "Finish" : "Next";
+  $("wzNext").textContent = wzStep === steps.length - 1 ? "Finish" : "Next";
   $("wzMsg").textContent = "";
-  if (wzStep === 0) wzFound();
+  if (page === 1) wzFound();
+  if (page === 5) { // the modules that need a Flex don't show for just a Web-888
+    $("wzMods").querySelectorAll(".modcard").forEach(c => c.classList.toggle("hidden", wzRig() === "kiwi" && FLEX_MODS.includes(c.dataset.m) || c.dataset.m === "kiwi"));
+  }
 }
 async function wzFound() {
   let r;
@@ -82,6 +111,9 @@ async function wzFound() {
 }
 function openSetup() {
   $("wzHost").value = $("host").value; $("wzCall").value = $("call").value; $("wzGrid").value = $("grid").value;
+  $("wzKHost").value = $("kiwi_host").value; $("wzKPass").value = "";
+  const rig = rigOf();
+  document.querySelectorAll('#setupDlg input[name="wzRig"]').forEach(r => r.checked = r.value === rig);
   const m = useMode();
   document.querySelectorAll('#setupDlg input[name="wzUse"]').forEach(r => r.checked = r.value === m);
   modCards("wzMods");
@@ -89,14 +121,23 @@ function openSetup() {
   $("setupDlg").classList.remove("hidden");
 }
 async function wzNext() {
-  if (wzStep === 1) {
+  const page = wzSteps()[wzStep][1];
+  if (page === 2 && !$("wzKHost").value.trim()) { $("wzMsg").textContent = "Type the Web-888's address (as in its web page's address)."; return; }
+  if (page === 3) {
     const call = $("wzCall").value.trim().toUpperCase(), grid = $("wzGrid").value.trim();
     if (!/^[A-Z0-9/]{3,12}$/.test(call)) { $("wzMsg").textContent = "Type your callsign (needed for uploads and decoding replies to you)."; return; }
     if (!/^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$/.test(grid)) { $("wzMsg").textContent = "Type your grid square, 4 or 6 characters, such as DO34 or DO34uv."; return; }
   }
-  if (wzStep < WZ_STEPS.length - 1) { wzStep++; wzRender(); return; }
+  if (wzStep < wzSteps().length - 1) { wzStep++; wzRender(); return; }
   // Finish: copy into the settings form and save.
-  $("host").value = $("wzHost").value.trim();
+  const rig = wzRig();
+  if (rig !== "kiwi") $("host").value = $("wzHost").value.trim();
+  if (rig !== "flex") {
+    $("kiwi_host").value = $("wzKHost").value.trim();
+    if ($("wzKPass").value) $("kiwi_pass").value = $("wzKPass").value;
+    if (!kiwiChText()) kiwiDefaultBands(rig);
+  }
+  setRig(rig);
   $("call").value = $("wzCall").value.trim().toUpperCase();
   $("grid").value = $("wzGrid").value.trim();
   const use = (document.querySelector('#setupDlg input[name="wzUse"]:checked') || {}).value || "share";
@@ -108,10 +149,12 @@ async function wzNext() {
   if (!ok) { $("wzMsg").textContent = $("saveMsg").textContent; return; }
   $("setupDlg").classList.add("hidden");
   localStorage.setItem("gsFresh", "1");
-  if (use === "listen") { goTo("console"); toast("Setup done. Open and tune your slices in SmartSDR, then press Start."); }
+  if (rig === "kiwi") { goTo("kiwi"); toast("Setup done. Check the Web-888's bands and modes, Save, then press Start."); }
+  else if (use === "listen") { goTo("console"); toast("Setup done. Open and tune your slices in SmartSDR, then press Start."); }
   else { goTo("settings/bands"); toast("Setup done. Now tick the bands and modes to skim, then press Start."); }
 }
 function initSetup() {
+  document.querySelectorAll('#setupDlg input[name="wzRig"]').forEach(r => r.addEventListener("change", () => { wzStep = 0; wzRender(); }));
   $("wzNext").addEventListener("click", wzNext);
   $("wzBack").addEventListener("click", () => { if (wzStep > 0) { wzStep--; wzRender(); } });
   $("wzLater").addEventListener("click", () => { $("setupDlg").classList.add("hidden"); sessionStorage.setItem("wzLater", "1"); });

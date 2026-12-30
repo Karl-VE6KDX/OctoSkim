@@ -87,6 +87,8 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
 
   console.log("Settings: every tick box, switch and drop-down, flipped and back");
   const secs = await p.$$eval("#setNav [data-sec]", bs => bs.filter(b => !b.classList.contains("modoff")).map(b => b.dataset.sec));
+  // the Web-888 page (0.39.1): the same form, opened from its own tab
+  if (await p.$('#mainNav button[data-tab="kiwi"]:not(.modoff)')) secs.push("kiwi");
   for (const sec of secs) {
     await nav("settings/" + sec);
     const ctrls = await p.$$eval(`#form fieldset[data-sec="${sec}"] input[type=checkbox][id], #form fieldset[data-sec="${sec}"] select[id], #form fieldset[data-sec="${sec}"] button.sw-btn[id]`,
@@ -129,10 +131,49 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
   await p.check({ own: "#uOwn", share: "#uShare", listen: "#uListen" }[origUse]); await p.evaluate(() => showMode()); await save();
   ok(diff(all, await cfgNow()).length === 0, `use mode back to ${origUse}: settings as before ${JSON.stringify(diff(all, await cfgNow()))}`);
 
+  console.log("Receivers: Flex and Web-888, just the Web-888, just the Flex");
+  {
+    const set = async v => { await p.check(`input[name="rig"][value="${v}"]`); await p.waitForTimeout(200); return (await save()).trim(); };
+    await nav("settings/radio");
+    const hostWas = await p.inputValue("#kiwi_host");
+    await p.evaluate(() => { document.getElementById("kiwi_host").value = ""; });
+    let msg = await set("kiwi");
+    ok(/address/i.test(msg) && !(await cfgNow()).kiwi_only, `just the Web-888 with no address: refused with a reason (${msg})`);
+    await p.evaluate(() => { document.getElementById("kiwi_host").value = "127.0.0.1:8099"; kiwiDefaultBands("kiwi"); });
+    msg = await set("kiwi");
+    let c = await cfgNow();
+    ok(c.kiwi_only === true && c.modules.split(",").includes("kiwi") && c.kiwi_ch, `just the Web-888 saved (kiwi_only, module on, bands ${c.kiwi_ch}; ${msg})`);
+    const hidden = await p.evaluate(() => ["#setNav [data-sec=bands]", '#mainNav [data-tab=sched]', '#mainNav [data-tab=aprs]', "#host"].map(q => { const e = document.querySelector(q); return !e || !e.offsetParent; }));
+    ok(hidden.every(Boolean), `just the Web-888 hides Bands and slices, Schedule, APRS and the Flex address (${hidden})`);
+    ok(await p.isVisible('#mainNav button[data-tab="kiwi"]'), "the Web-888 page is in the top menu");
+    await nav("kiwi");
+    ok(await p.isVisible("#kiwi_host") && !(await p.isVisible("#setNav")), "the Web-888 page shows its settings without the side menu");
+    errCheck("Web-888 page");
+    await nav("settings/radio");
+    msg = await set("flex");
+    c = await cfgNow();
+    ok(!c.modules.split(",").includes("kiwi") && !(await p.isVisible('#mainNav button[data-tab="kiwi"]')) && await p.isVisible("#host"), `just the Flex: Web-888 module off and its page gone, Flex settings back (${msg})`);
+    await nav("settings/radio");
+    await p.evaluate(h => { document.getElementById("kiwi_host").value = h; }, hostWas);
+    await set("both");
+    const body = new URLSearchParams({ kiwi_host: all.kiwi_host || "", kiwi_ch: all.kiwi_ch || "", kiwi_only: all.kiwi_only ? 1 : 0, modules: all.modules });
+    await p.request.post(BASE + "/api/config", { data: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    await p.goto(BASE + "/#status"); await p.reload(); await p.waitForTimeout(2500); // a new hash alone doesn't reload the form
+    await p.evaluate(() => { const d = document.getElementById("setupDlg"); if (d) d.classList.add("hidden"); });
+    ok(diff(all, await cfgNow()).length === 0, `receivers back as before ${JSON.stringify(diff(all, await cfgNow()))}`);
+    errCheck("receivers");
+  }
+
   console.log("Setup page");
   await nav("settings/modules");
   await p.click("#btnSetupAgain");
   ok(await p.isVisible("#setupDlg"), "Run the setup again opens the setup");
+  const wzSeq = async v => { await p.check(`input[name="wzRig"][value="${v}"]`); return p.textContent("#wzSteps"); };
+  const sk = await wzSeq("kiwi"), sf = await wzSeq("flex"), sb = await wzSeq("both");
+  ok(!/Flex|How OctoSkim/.test(sk) && /Web-888/.test(sk), `setup, just a Web-888: no Flex steps (${sk})`);
+  ok(/Flex/.test(sf) && !/Web-888/.test(sf), `setup, just a Flex: no Web-888 step (${sf})`);
+  ok(/Flex/.test(sb) && /Web-888/.test(sb), `setup, both: Flex and Web-888 steps (${sb})`);
+  await wzSeq(all.modules.split(",").includes("kiwi") ? (all.kiwi_only ? "kiwi" : "both") : "flex");
   for (let i = 0; i < 3; i++) await p.click("#wzNext");
   await p.click("#wzBack");
   await p.click("#wzLater");

@@ -23,7 +23,7 @@ function renderCw() {
   const spots = (d.spots || []).filter(s => (!fb || s.band === fb) && (!fc || s.call.includes(fc)) && (!cq || s.cq));
   $("cwRows").innerHTML = spots.length ? spots.map(s => {
     const t = fmtTime(s.t, false);
-    return `<tr><td>${t}</td><td>${esc(s.band)} m</td><td class="num">${s.khz.toFixed(1)}</td><td class="call">${esc(s.call)}${s.known ? ' <span class="dim" title="In the Super Check Partial list">✓</span>' : ""}</td>` +
+    return `<tr><td>${t}</td><td>${esc(s.band)} m${s.rx ? ` <span class="dim" title="Heard on the Web-888">${esc(s.rx)}</span>` : ""}</td><td class="num">${s.khz.toFixed(1)}</td><td class="call">${esc(s.call)}${s.known ? ' <span class="dim" title="In the Super Check Partial list">✓</span>' : ""}</td>` +
       `<td class="dim">${s.cq ? "CQ" : ""}</td><td class="num">${s.snr}</td><td class="num">${s.wpm || ""}</td><td class="dim">${esc(s.text)}</td></tr>`;
   }).join("") : '<tr><td colspan="8" class="dim">No CW spots yet. A call is spotted once it has been copied twice.</td></tr>';
   const sigs = [];
@@ -54,7 +54,7 @@ function renderRtty() {
     : d.bands.map(b => `${b.band} m${b.rx ? " " + b.rx : ""} ${b.lo_khz.toFixed(1)}-${b.hi_khz.toFixed(1)} kHz: ${b.signals.length} signals` + (b.dropped ? `, ${b.dropped} samples dropped` : "")).join(" · ");
   const spots = (d.spots || []).filter(s => (!fb || s.band === fb) && (!fc || s.call.includes(fc)) && (!cq || s.cq));
   $("rtRows").innerHTML = spots.length ? spots.map(s =>
-    `<tr><td>${fmtTime(s.t, false)}</td><td>${esc(s.band)} m</td><td class="num">${s.khz.toFixed(1)}</td><td class="call">${esc(s.call)}${s.known ? ' <span class="dim" title="In the Super Check Partial list">✓</span>' : ""}</td>` +
+    `<tr><td>${fmtTime(s.t, false)}</td><td>${esc(s.band)} m${s.rx ? ` <span class="dim" title="Heard on the Web-888">${esc(s.rx)}</span>` : ""}</td><td class="num">${s.khz.toFixed(1)}</td><td class="call">${esc(s.call)}${s.known ? ' <span class="dim" title="In the Super Check Partial list">✓</span>' : ""}</td>` +
     `<td class="dim">${s.cq ? "CQ" : ""}${s.rev ? ' <span title="Sent with mark and space swapped">rev</span>' : ""}</td><td class="num">${s.snr}</td><td class="dim">${esc(s.text)}</td></tr>`).join("")
     : '<tr><td colspan="7" class="dim">No RTTY spots yet. A call is spotted once it has been copied twice after CQ or DE.</td></tr>';
   const sigs = [];
@@ -181,13 +181,14 @@ function renderFtCards() {
       </div></div>`]);
   }
   for (const b of (d.bands || []).filter(b => b.source === "lf")) { // FST4 on a 630/2200 m slice (0.26.0)
-    const st = stats(b.band, "FST4");
-    const m = /Slice (\w), ([\d.]+) MHz, (FST4-\d+)/.exec(b.modes) || [];
-    const lfs = (state ? state.slices : []).find(x => x.letter === m[1] && !x.src); // same slice as the band's WSPR
-    cards.push([m[2] ? +m[2] : 300 / parseFloat(b.band), `<div class="card cxc">
-      ${cardTop({ letter: m[1] || "?", band: b.band + "m", mode: m[3] || "FST4", mhz: m[2] ? +m[2] : 0, ok: lfs ? !!lfs.audio : true, fill: lfs ? lfs.last_fill ?? null : undefined, tot: st.newest ? st.n + " last period" : "", detail: "Same slice as WSPR" })}
-      ${spark(hist(b.band, "FST4"))}
-      <div class="kv">${kvStats(st).replace("Last cycle", "Last period").replace("waiting for the first cycle", "waiting for the first period")}${hourRows(hist(b.band, "FST4"))}
+    const rx = b.rx || ""; // "Web-888": FST4 from a Web-888 channel (0.39.1)
+    const st = stats(b.band, "FST4", 0, rx);
+    const m = /(?:Slice (\w)|Web-888), ([\d.]+) MHz, (FST4-\d+)/.exec(b.modes) || [];
+    const lfs = (state ? state.slices : []).find(x => rx ? x.src === "Web-888 " + b.band + "m" : x.letter === m[1] && !x.src); // same channel as the band's WSPR
+    cards.push([(m[2] ? +m[2] : 300 / parseFloat(b.band)) + (rx ? 0.001 : 0), `<div class="card cxc">
+      ${cardTop({ letter: rx ? "888" : m[1] || "?", iq: !!rx, band: b.band + "m", mode: m[3] || "FST4", mhz: m[2] ? +m[2] : 0, ok: lfs ? !!lfs.audio : true, fill: lfs ? lfs.last_fill ?? null : undefined, tot: st.newest ? st.n + " last period" : "", detail: rx ? "Web-888, with WSPR" : "Same slice as WSPR" })}
+      ${spark(hist(b.band, "FST4", rx))}
+      <div class="kv">${kvStats(st).replace("Last cycle", "Last period").replace("waiting for the first cycle", "waiting for the first period")}${hourRows(hist(b.band, "FST4", rx))}
         <span>Messages</span><span>${link}</span>
       </div></div>`]);
   }

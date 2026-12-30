@@ -335,6 +335,8 @@ extern char left_out[200];
 void lf_free(struct channel *c);
 const char *lf_name(const struct lfjob *j, char *out, size_t n);
 bool lf_setup(struct channel *c, int64_t dial_hz);
+/// FST4 / FST4W on a Web-888 channel at 630 or 2200 m (0.39.1): WSPR if w, FST4 if fs, FST4W if fw.
+bool lf_setup_kiwi(struct channel *c, bool w, bool fs, bool fw);
 extern int niqp;
 void on_slot_complete(int64_t slot_start, const float *buf, size_t n, double fill, void *user);
 void on_status(uint32_t from, int ntok, char **tok, void *user);
@@ -355,5 +357,7 @@ void *udp_main(void *arg);
 long long udp_rcvbuf_errors(void);
 void udp_register(void);
 void web_handler(const struct http_request *req, struct http_response *resp);
+/// Starts the "Keep the Flex on frequency" loop (0.39.1, webapi.c).
+void webapi_cal_start(void);
 void wspr_tap(void *user, const float *iq, size_t frames);
 int wspr_threads_for(const struct config *cfg);

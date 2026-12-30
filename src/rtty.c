@@ -316,6 +316,7 @@ static void note_call(struct rtty_band *b, struct signal *sg, int pol, const cha
     sp.reversed = pol != 0;
     sp.t = t;
     snprintf(sp.text, sizeof(sp.text), "%s", context);
+    snprintf(sp.rx, sizeof(sp.rx), "%s", b->rx);
     pthread_mutex_lock(&spot_lock);
     spot_hist[spot_pos] = sp;
     spot_pos = (spot_pos + 1) % SPOT_HIST;
@@ -869,6 +870,7 @@ void rtty_json(struct jbuf *j, int max_spots) {
         jbuf_kv_bool(j, "known", sp->known);
         jbuf_kv_bool(j, "rev", sp->reversed);
         jbuf_kv_str(j, "text", sp->text);
+        if (sp->rx[0]) jbuf_kv_str(j, "rx", sp->rx);
         jbuf_item_end(j);
     }
     jbuf_raw(j, "]");

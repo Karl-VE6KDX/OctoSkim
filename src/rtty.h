@@ -31,6 +31,7 @@ struct rtty_spot {
     bool reversed;   ///< copied with mark and space swapped
     int64_t t;       ///< UNIX seconds
     char text[72];   ///< what was copied around the call
+    char rx[12];       ///< "" = the Flex, "Web-888" (0.39.1: the Console lists each receiver's own)
 };
 
 typedef void (*rtty_spot_cb)(const struct rtty_spot *sp, void *user);

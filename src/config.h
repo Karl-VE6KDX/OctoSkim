@@ -115,6 +115,7 @@ struct config {
     char kiwi_host[128];   ///< Web-888 / KiwiSDR receiver address, host[:port] (0.39.0); "" = none
     char kiwi_pass[64];    ///< its user password ("" = none set)
     bool kiwi_only;        ///< no Flex: run on the Web-888 alone
+    bool flex_cal_auto;    ///< keep the Flex's frequency offset corrected from the GPS-locked Web-888 (0.39.1)
     bool kiwi_skip;        ///< leave modes the Flex already has on a band to the Flex (default: run both, to compare)
     bool kiwi_nocal;       ///< don't spend a channel checking the Flex's frequency against the Web-888's GPS
     char kiwi_ch[256];     ///< its channels: "20:W8,40:W,30:WC" (band:modes, W=WSPR 8=FT8 4=FT4 C=CW R=RTTY)

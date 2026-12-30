@@ -49,8 +49,8 @@ IQ streams to it: 8 slices on a 6700, 4 on a 6600/6500/8600/AU-520, 2 on a 6400/
 were only tested against a simulated radio, so reports are welcome (Settings > Troubleshooting > Save support report).
 
 **Web-888 and KiwiSDR** (0.39.0): OctoSkim can also take IQ from up to 12 channels of a Web-888 (or a KiwiSDR) on your
-network, next to the Flex for more bands, or on its own with no Flex. It decodes WSPR, FT8, FT4, CW and RTTY from them
-with the same decoders, and compares the Flex's frequency with the Web-888's GPS-corrected clock. Bands both receivers
+network, next to the Flex for more bands, or on its own with no Flex (the first-start setup asks which you have). It
+decodes WSPR, FT8, FT4, CW and RTTY from them, and FST4W and FST4 on 630 m and 2200 m (0.39.1), with the same decoders, and compares the Flex's frequency with the Web-888's GPS-corrected clock. Bands both receivers
 have run on both, so you can compare the antennas and receivers station by station; WSPRnet and PSKReporter still get
 one report per station. Tested on air with a Web-888 (firmware v2026.1106, 12 kHz channels) next to a FLEX-6700.
 

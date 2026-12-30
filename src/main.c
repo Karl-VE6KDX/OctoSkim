@@ -702,6 +702,10 @@ struct config config_effective(const struct config *in) {
     if (!config_module_on(in, "amp")) c.amp_mhz = 0;
     if (!config_module_on(in, "kiwi")) c.kiwi_host[0] = 0;
     if (!c.kiwi_host[0]) c.kiwi_only = false;
+    if (c.kiwi_only) { // just the Web-888 (0.39.1): nothing that needs the Flex runs
+        c.sched_on = false, c.ag = false, c.amp_mhz = 0;
+        c.aprs = false, c.aprs_hf = 0, c.igate = false;
+    }
     return c;
 }
 
@@ -1287,6 +1291,7 @@ int main(int argc, char **argv) {
         feeds_start(&e);
         aprs_apply(&e);
     }
+    webapi_cal_start();
     if (g.cfg.http_port > 0 && httpd_start(g.cfg.http_port, web_handler) != 0) {
         // Most likely another OctoSkim is still running (VE6KDX 14-Dec: a hung first copy kept the port, the second ran
         // without a web page and both talked to the radio). Don't run half-working beside it.

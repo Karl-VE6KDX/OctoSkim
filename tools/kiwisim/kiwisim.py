@@ -10,7 +10,7 @@ Each channel carries, timed by the PC clock as a real receiver's would be:
   - FT8, played from tests/data/ft8/*.wav every 15 s, on the band's FT8 dial,
   - a CW station (25 WPM "CQ TEST W1AW W1AW") 30 % of the channel width below the centre.
 
-  python3 tools/kiwisim/kiwisim.py [--port 8073] [--rate 12000|24000|36000] [--password pw] [--channels 13]
+  python3 tools/kiwisim/kiwisim.py [--port 8073] [--rate 12000|24000|36000] [--password pw] [--channels 12] [--others 0]
 """
 import argparse, base64, urllib.parse, glob, hashlib, os, socket, struct, threading, time, wave
 import numpy as np
@@ -19,14 +19,21 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8073)
 ap.add_argument("--rate", type=int, default=12000, choices=[12000, 24000, 36000])
 ap.add_argument("--password", default="")
-ap.add_argument("--channels", type=int, default=13)
+ap.add_argument("--channels", type=int, default=12)
+ap.add_argument("--others", type=int, default=0, help="channels other programs use (shown on /status and taken from the free ones)")
+ap.add_argument("--gps-good", type=int, default=7)
+ap.add_argument("--fixes-min", type=int, default=40)
 ap.add_argument("--drop-after", type=float, default=0, help="close each connection after this many seconds (reconnect test)")
 ap.add_argument("--wspr-db", type=float, default=-12, help="WSPR SNR in 2500 Hz")
 ap.add_argument("--ft8-dir", default="", help="play these 15 s FT8 recordings (12 kHz WAV) instead of tests/data/ft8")
 ap.add_argument("--wspr-dir", default="", help="play these 2-minute WSPR slot recordings (12 kHz WAV, 1400-1600 Hz) instead of one made-up station (12 kHz IQ only)")
+ap.add_argument("--fst4-dir", default="", help="play these 60 s FST4-60 recordings (12 kHz WAV, audio from the WSPR dial) on 630 and 2200 m (12 kHz IQ only)")
+ap.add_argument("--true-rate", type=float, default=0, help="send the IQ at this real rate while still announcing --rate (a 36 kHz Web-888 sends 36923 a second)")
+ap.add_argument("--band-tag", action="store_true", help="the made-up WSPR station sends a power that names its band (2200 m 0 dBm, 630 m 3, 160 m 7, ... 6 m 40), to check that each band's spots carry the right band")
 ap.add_argument("--demo", action="store_true", help="several CW stations instead of one (for screenshots)")
 args = ap.parse_args()
 RATE = args.rate
+TRUE = args.true_rate or RATE
 
 WSPR = {"2200": .1360, "630": .4742, "160": 1.8366, "80": 3.5686, "60": 5.3647, "40": 7.0386, "30": 10.1387, "20": 14.0956,
         "17": 18.1046, "15": 21.0946, "12": 24.9246, "10": 28.1246, "6": 50.293}
@@ -65,6 +72,8 @@ def wspr_symbols(call, grid, dbm):
     return [SYNC[k] + 2 * out[k] for k in range(162)]
 
 WSYM = np.array(wspr_symbols("K1ABC", "FN42", 37))
+DBM = [0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50]
+WSYMB = {b: np.array(wspr_symbols("K1ABC", "FN42", DBM[i])) for i, b in enumerate(WSPR)}
 
 # ---- FT8: the test recordings, made analytic (12 kHz) ----
 FT8WAV = []
@@ -86,6 +95,16 @@ for p in sorted(glob.glob(os.path.join(args.wspr_dir, "*.wav"))) if args.wspr_di
     a = np.pad(a[:n], (0, max(0, n - len(a))))  # a WSJT-X slot recording starts at the even minute
     s = np.fft.fft(a); s[n // 2 + 1:] = 0; s[1:n // 2] *= 2
     WSPRWAV.append(np.fft.ifft(s))
+
+# FST4-60 periods (--fst4-dir), analytic at 12 kHz: audio 0 Hz = the WSPR dial (as WSJT-X records them)
+FST4WAV = []
+for p in sorted(glob.glob(os.path.join(args.fst4_dir, "*.wav"))) if args.fst4_dir else []:
+    with wave.open(p) as w:
+        a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+    n = 60 * 12000
+    a = np.pad(a[:n], (0, max(0, n - len(a))))
+    s = np.fft.fft(a); s[n // 2 + 1:] = 0; s[1:n // 2] *= 2
+    FST4WAV.append(np.fft.ifft(s))
 
 # --demo: several CW stations at different speeds (call, offset as a fraction of the rate, WPM, level)
 CWDEMO = [("CQ TEST K3LR K3LR TEST", -0.30, 28, 20), ("CQ CQ DE VE7CC VE7CC K", -0.27, 22, 8), ("TEST N6RO N6RO", -0.24, 32, 12),
@@ -148,13 +167,18 @@ def client(c, addr, num):
     lines = req.decode(errors="replace").split("\r\n")
     path = lines[0].split()[1] if len(lines[0].split()) > 1 else ""
     key = next((l.split(":", 1)[1].strip() for l in lines if l.lower().startswith("sec-websocket-key")), "")
+    if path == "/status":  # the receiver's status page, as a private Web-888 answers it (users_max = its channels)
+        with lock:
+            body = ("status=private\noffline=no\nname=kiwisim\nusers=%d\nusers_max=%d\npreempt=0\ngps_good=%d\nfixes=1234\n"
+                    "fixes_min=%d\nasl=560\ngps=(54.890623, -112.299136)\nsw_version=Web888_v2026.1106\n" % (busy[0] + args.others, args.channels, args.gps_good, args.fixes_min))
+        c.sendall(("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)).encode()); c.close(); return
     if not path.endswith("/SND") or not key:
         c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); c.close(); return
     acc = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
     c.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
     send = lambda s: c.sendall(frame(2, ("MSG " + s).encode()))  # a Web-888 sends its MSG lines as binary frames
     with lock:
-        if busy[0] >= args.channels:
+        if busy[0] + args.others >= args.channels:
             send("too_busy=%d" % args.channels); time.sleep(0.5); c.close(); return
         busy[0] += 1
     state = {"freq": None, "le": False, "quit": False, "authed": False}
@@ -176,6 +200,9 @@ def client(c, addr, num):
                 kv = dict(p.split("=", 1) for p in m.split()[1:] if "=" in p)
                 state["freq"] = float(kv["freq"]) / 1000.0
                 print("[%d] tuned %.3f kHz (cuts %s..%s)" % (num, float(kv["freq"]), kv.get("low_cut"), kv.get("high_cut")), flush=True)
+            elif m.startswith("SET STATS_UPD"):  # the receiver's GPS figures, as a Web-888 with a fix answers
+                send('stats_cb={"ac":0,"wc":0,"ga":0,"gt":%d,"gg":%d,"gf":%d,"gc":122.880000,"go":%d,"gr":"DO34uv","ad":0}'
+                     % (args.gps_good, args.gps_good, 1234, 3 if args.gps_good else 0))
             elif m.startswith("SET little-endian"): state["le"] = True
     threading.Thread(target=reader, daemon=True).start()
     seq, n0, FR = 0, 0, 512
@@ -196,10 +223,10 @@ def client(c, addr, num):
                 noise = 10 ** (-60 / 20)  # about -60 dBFS
                 w_amp = noise * np.sqrt(2 * 2500 / RATE * 10 ** (args.wspr_db / 10)) if abs(w_off) < RATE * 0.47 else 0
                 print("[%d] band %sm: WSPR at %+.0f Hz%s, FT8 %s, CW at %+.0f Hz" % (num, band, w_off, "" if w_amp else " (outside)", "%+.0f Hz" % f8_off if ft8 else "outside", cw_off), flush=True)
-            due = t0 + (n0 + FR) / RATE
+            due = t0 + (n0 + FR) / TRUE
             d = due - time.time()
             if d > 0: time.sleep(d)
-            t = t0 + (n0 + np.arange(FR)) / RATE
+            t = t0 + (n0 + np.arange(FR)) / TRUE
             x = (rng.normal(0, noise, FR) + 1j * rng.normal(0, noise, FR))
             if w_amp and WSPRWAV and RATE == 12000:
                 k = (int(t[0] // 120) + num) % len(WSPRWAV); i0 = (np.mod(t, 120.0) * 12000).astype(int) % (120 * 12000)
@@ -208,9 +235,12 @@ def client(c, addr, num):
                 ts = np.mod(t, 120.0) - 1.0
                 on = (ts >= 0) & (ts < 162 * 8192 / 12000)
                 sym = np.clip((ts * 12000 / 8192).astype(int), 0, 161)
-                fr = w_off + (WSYM[sym] - 1.5) * 12000 / 8192
-                ph = ph_w + np.cumsum(2 * np.pi * fr / RATE); ph_w = ph[-1] % (2 * np.pi)
+                fr = w_off + ((WSYMB[band] if args.band_tag else WSYM)[sym] - 1.5) * 12000 / 8192
+                ph = ph_w + np.cumsum(2 * np.pi * fr / TRUE); ph_w = ph[-1] % (2 * np.pi)
                 x = x + on * w_amp * np.exp(1j * ph)
+            if FST4WAV and RATE == 12000 and band in ("630", "2200") and abs(w_off) < RATE * 0.47:
+                k = int(t[0] // 60) % len(FST4WAV); i0 = (np.mod(t, 60.0) * 12000).astype(int) % (60 * 12000)
+                x = x + FST4WAV[k][i0] * np.exp(2j * np.pi * (w_off - 1500.0) * t) * noise * 150
             if ft8:
                 i15 = np.mod(t, 15.0); k = (np.floor(t / 15.0).astype(int)) % len(ft8)
                 idx = np.clip((i15 * RATE).astype(int), 0, 15 * RATE - 1)
