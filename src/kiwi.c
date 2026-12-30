@@ -22,6 +22,10 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 #include "app.h"
 #include "platform.h"
 #ifdef HAVE_CW
@@ -52,6 +56,12 @@ struct kiwi_ch {
     _Atomic uint64_t frames, frames_prev;
     _Atomic int64_t meas_rate;
     _Atomic int32_t level_cdb;
+    _Atomic int64_t true_rate;  ///< IQ samples a second the receiver really sends (0 = not measured yet)
+    double ratio;         ///< input samples per output sample of the resampler (1 = sends what it says)
+    double ratio_logged;
+    float *rbuf;          ///< resampler input, interleaved I/Q, RS_TAPS of history in front
+    size_t rlen;          ///< frames in rbuf
+    double rpos;          ///< next output's position in rbuf, in frames
     double pwr_sum;
     int64_t pwr_n;
     int64_t connected_at;
@@ -507,6 +517,80 @@ static void stop_decoders(struct kiwi_ch *c) {
 }
 #endif
 
+// ---------- rate correction (0.39.1) ----------
+// A Web-888 at "Receiver bandwidth 36 kHz" announces audio_rate=36000 but sends 36,923 IQ samples a second
+// (122.88 MHz / 3328; VE6KDX and VE6JY 29-Dec, both measured 2.6 % fast for hours). Read as 36000, every frequency
+// away from the centre is 2.6 % off and every period 2.6 % long: off-centre WSPR and FT8 never decode, CW/FT8
+// frequencies are wrong. OctoSkim measures the real rate against the PC clock and resamples each channel to the
+// rate it announced, so everything after this sees what it expects.
+#define RS_TAPS 32   // windowed-sinc length, input samples
+#define RS_PH 1024   // fractional positions in the table
+static float rs_tab[RS_PH + 1][RS_TAPS];
+static double rs_tab_ratio;
+static pthread_mutex_t rs_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static double bessel_i0(double x) {
+    double s = 1, t = 1;
+    for (int k = 1; k < 40; ++k) t *= (x / (2 * k)) * (x / (2 * k)), s += t;
+    return s;
+}
+
+/// The filter for this ratio (cut-off just inside the output's band: the receiver already filters at 47 % of its rate).
+static void rs_table(double ratio) {
+    pthread_mutex_lock(&rs_lock);
+    if (fabs(rs_tab_ratio - ratio) > 1e-4) {
+        const double fc = 0.49 / (ratio > 1 ? ratio : 1.0), beta = 8.0, i0b = bessel_i0(beta);
+        for (int ph = 0; ph <= RS_PH; ++ph) {
+            const double f = (double) ph / RS_PH;
+            double sum = 0;
+            for (int k = 0; k < RS_TAPS; ++k) {
+                const double u = (double) (k - RS_TAPS / 2 + 1) - f; // tap k is input sample n - RS_TAPS/2 + 1 + k
+                const double x = 2 * fc * u, sinc = fabs(x) < 1e-9 ? 1.0 : sin(M_PI * x) / (M_PI * x);
+                const double r = u / (RS_TAPS / 2.0);
+                const double w = fabs(r) >= 1 ? 0 : bessel_i0(beta * sqrt(1 - r * r)) / i0b;
+                rs_tab[ph][k] = (float) (sinc * w), sum += sinc * w;
+            }
+            for (int k = 0; k < RS_TAPS; ++k) rs_tab[ph][k] = (float) (rs_tab[ph][k] / sum);
+        }
+        rs_tab_ratio = ratio;
+    }
+    pthread_mutex_unlock(&rs_lock);
+}
+
+static void feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr);
+
+/// IQ at the receiver's real rate in, the announced rate out to the decoders. Passes straight through at ratio 1.
+static void rs_feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr) {
+    if (c->ratio == 1.0 || !c->rbuf) {
+        feed(c, iq, frames, wspr);
+        return;
+    }
+    const size_t cap = RS_TAPS + 16384 + 8;
+    if (c->rlen + frames > cap) frames = cap - c->rlen;
+    memcpy(c->rbuf + 2 * c->rlen, iq, sizeof(float) * 2 * frames);
+    c->rlen += frames;
+    static _Thread_local float out[2 * 16384];
+    size_t no = 0;
+    // Output at rpos needs input from floor(rpos) - RS_TAPS/2 + 1 to floor(rpos) + RS_TAPS/2.
+    while (c->rpos + RS_TAPS / 2 + 1 < (double) c->rlen && no < 16384) {
+        const size_t n = (size_t) c->rpos;
+        const double f = c->rpos - (double) n;
+        const float *h = rs_tab[(int) lround(f * RS_PH)];
+        const float *x = c->rbuf + 2 * (n - RS_TAPS / 2 + 1);
+        float i = 0, q = 0;
+        for (int k = 0; k < RS_TAPS; ++k) i += h[k] * x[2 * k], q += h[k] * x[2 * k + 1];
+        out[2 * no] = i, out[2 * no + 1] = q, no++;
+        c->rpos += c->ratio;
+    }
+    if (no) feed(c, out, no, wspr);
+    // Keep RS_TAPS frames of history before the next output.
+    const size_t keep_from = (size_t) c->rpos >= RS_TAPS ? (size_t) c->rpos - RS_TAPS + 1 : 0;
+    if (keep_from > 0) {
+        memmove(c->rbuf, c->rbuf + 2 * keep_from, sizeof(float) * 2 * (c->rlen - keep_from));
+        c->rlen -= keep_from, c->rpos -= (double) keep_from;
+    }
+}
+
 /// The IQ of one SND frame to every decoder of the channel (wspr: false for the filling of lost frames, which the
 /// WSPR tap counts itself).
 static void feed(struct kiwi_ch *c, const float *iq, size_t frames, bool wspr) {
@@ -544,6 +628,11 @@ static bool run_once(struct kiwi_ch *c) {
     int64_t last_ka = 0, last_data = (int64_t) time(NULL);
     uint32_t last_seq = 0;
     bool seq_known = false;
+    // Real-rate measurement: from 5 s after the first IQ (a fresh channel can start with a burst), against the PC clock.
+    double t_m0 = 0, t_iq0 = 0, last_est = 0;
+    uint64_t raw = 0;
+    if (!c->rbuf) c->rbuf = malloc(sizeof(float) * 2 * (RS_TAPS + 16384 + 8));
+    c->rlen = 0, c->rpos = RS_TAPS / 2 - 1;
     while (atomic_load(&running) && buf && iq) {
         const int64_t now = (int64_t) time(NULL);
         if (now - last_ka >= 5) ws_text(fd, "SET keepalive"), last_ka = now;
@@ -641,6 +730,10 @@ static bool run_once(struct kiwi_ch *c) {
             if (gap < 64) {
                 memset(iq, 0, sizeof(float) * 2 * frames);
                 for (uint32_t q = 0; q < gap; ++q) {
+                    if (c->ratio != 1.0) { // through the resampler like the IQ around it
+                        rs_feed(c, iq, frames, true);
+                        continue;
+                    }
                     if (c->wch) wspr_tap(c->wch, NULL, frames); // counted as lost, timed by the frame count
                     feed(c, iq, frames, false);
                 }
@@ -655,7 +748,35 @@ static bool run_once(struct kiwi_ch *c) {
             iq[i] = v * (1.0f / 32768.0f);
             pw += (double) iq[i] * iq[i];
         }
-        feed(c, iq, frames, true);
+        rs_feed(c, iq, frames, true);
+        {
+            const double tn = now_s();
+            if (t_iq0 == 0) t_iq0 = tn;
+            if (t_m0 == 0 && tn - t_iq0 >= 5) t_m0 = tn, raw = 0, last_est = tn;
+            else if (t_m0 > 0) {
+                raw += frames;
+                // First estimate after 30 s, then every 30 s from all of it (packet jitter averages out: 0.3 % at 30 s,
+                // 0.03 % after 5 min). Within 0.3 % of what it announced: taken as exact.
+                if (tn - t_m0 >= 30 && tn - last_est >= 30) {
+                    last_est = tn;
+                    const double est = (double) raw / (tn - t_m0), r = est / rate;
+                    const double old = c->ratio;
+                    if (fabs(r - 1) > 0.003 && fabs(r - 1) < 0.1) {
+                        if (fabs(r - c->ratio) > 0.0002) {
+                            rs_table(r);
+                            c->ratio = r;
+                        }
+                    } else if (fabs(r - 1) <= 0.003) c->ratio = 1.0;
+                    atomic_store(&c->true_rate, llround(est));
+                    // Logged when it starts or stops, or moves by 0.1 % (the estimate settles over the first minutes)
+                    if ((c->ratio == 1.0) != (old == 1.0) || fabs(c->ratio - c->ratio_logged) > 0.001) {
+                        c->ratio_logged = c->ratio;
+                        fprintf(stderr, "[web-888 %sm] the receiver sends %.0f IQ samples a second, not the %d it announces (%+.2f %%)%s\n",
+                                c->p.band, est, rate, (r - 1) * 100, c->ratio != 1.0 ? ": OctoSkim corrects it" : "");
+                    }
+                }
+            }
+        }
         pthread_mutex_lock(&lock);
         c->pwr_sum += pw / 2, c->pwr_n += (int64_t) frames;
         pthread_mutex_unlock(&lock);
@@ -720,6 +841,7 @@ void kiwi_start(const char *host, const char *password, const struct kiwi_plan *
         c->p = plans[i];
         c->wch = wch ? wch[i] : NULL;
         c->fd = -1;
+        c->ratio = c->ratio_logged = 1.0;
         atomic_init(&c->level_cdb, INT32_MIN);
         c->started = pthread_create(&c->thr, NULL, ch_main, c) == 0;
         if (i < n - 1) sleep_ms(1500); // the receiver sets channels up one at a time, slowly on a Web-888
@@ -739,6 +861,7 @@ void kiwi_stop(void) {
     }
     for (int i = 0; i < n; ++i)
         if (chs[i].started) pthread_join(chs[i].thr, NULL), chs[i].started = false;
+    for (int i = 0; i < n; ++i) free(chs[i].rbuf), chs[i].rbuf = NULL;
     if (st_started) pthread_join(st_thr, NULL), st_started = false;
     atomic_store(&nchs, 0);
     fprintf(stderr, "[web-888] stopped\n");
@@ -789,6 +912,8 @@ void kiwi_wf_json(struct jbuf *j) {
         jbuf_kv_str(j, "modes", modes);
         jbuf_kv_bool(j, "check", c->p.check);
         jbuf_kv_int(j, "rate_measured", atomic_load(&c->meas_rate)); // the Console's "IQ arriving" (0.39.1)
+        if (atomic_load(&c->true_rate)) jbuf_kv_int(j, "true_rate", atomic_load(&c->true_rate));
+        jbuf_kv_bool(j, "corrected", c->ratio != 1.0);
         const char l[2] = {c->wch ? c->wch->letter : 0, 0};
         jbuf_kv_str(j, "letter", l);
         jbuf_item_end(j);
@@ -850,6 +975,8 @@ void kiwi_json(struct jbuf *j) {
         jbuf_kv_int(j, "rate", atomic_load(&c->rate));
         jbuf_kv_num(j, "centre_mhz", c->centre, 6);
         jbuf_kv_int(j, "rate_measured", atomic_load(&c->meas_rate));
+        if (atomic_load(&c->true_rate)) jbuf_kv_int(j, "true_rate", atomic_load(&c->true_rate));
+        jbuf_kv_bool(j, "corrected", c->ratio != 1.0);
         const int32_t cdb = atomic_load(&c->level_cdb);
         if (cdb != INT32_MIN) jbuf_kv_num(j, "level_dbfs", cdb / 100.0, 1);
         char modes[64] = "";

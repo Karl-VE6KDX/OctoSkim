@@ -43,7 +43,7 @@ function cxIqFor() { return cxView && cxView.k === "i" ? cxIq[cxView.i] : cxView
 // Which receiver a decode, CW band or WSPR spot belongs to: a Web-888 channel shows only its own (0.39.0)
 const cxSameRx = (x, q) => (x.rx || "") === (q.rx || "");
 // A Flex IQ stream counts lost packets; a Web-888 channel the IQ arriving against its rate (0.39.1)
-const cxIqStat = q => q.kiwi ? ["IQ arriving", q.rate_set && q.rate_measured > 0 ? Math.min(100, q.rate_measured / q.rate_set * 100).toFixed(1) + "%" : "measuring..."] : ["IQ lost, per min", q.lost_per_min ?? "–"];
+const cxIqStat = q => q.kiwi ? ["IQ arriving", q.rate_set && q.rate_measured > 0 ? (q.rate_measured / q.rate_set * 100).toFixed(1) + "%" + (q.corrected ? " (corrected)" : "") : "measuring..."] : ["IQ lost, per min", q.lost_per_min ?? "–"];
 const cxKwLetters = () => cxKw.map(k => k.letter).filter(Boolean);
 const cxWsprOfIq = (d, q) => q.kiwi ? d.slice === q.letter : !cxCh.some(c => c.letter === d.slice) && !cxKwLetters().includes(d.slice);
 const cxBandNum = mhz => bandOf(mhz).replace(/m$/, "");

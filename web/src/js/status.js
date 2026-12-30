@@ -326,14 +326,21 @@ function kiwiRows(k) {
   return (k.channels || []).map(c => {
     const pct = c.rate && c.rate_measured > 0 ? c.rate_measured / c.rate * 100 : null;
     const col = c.state !== "running" ? "var(--warn)" : pct == null ? "inherit" : pct >= 98 ? "var(--ok)" : pct >= 90 ? "var(--warn)" : "var(--bad)";
-    const st = c.state === "running" ? (pct == null ? "measuring..." : Math.min(pct, 100).toFixed(1) + "%") : esc(c.state);
+    const st = c.state === "running" ? (pct == null ? "measuring..." : pct.toFixed(1) + "%") : esc(c.state);
     const note = c.note || (c.left_out ? "doesn't fit this channel: " + c.left_out : "");
     return `<tr><td><b>${esc(c.band)} m</b></td><td>${esc(c.modes || "–")}</td><td>${c.centre_mhz ? c.centre_mhz.toFixed(3) : "–"}</td><td>${c.rate ? c.rate / 1000 + " kHz" : "–"}</td>
       <td style="color:${col}">${st}</td><td>${c.level_dbfs != null ? c.level_dbfs.toFixed(1) + " dBFS" : "–"}</td><td>${c.reconnects || 0}</td></tr>${note ? `<tr><td></td><td colspan="6" class="sub" style="color:var(--warn)">${esc(note)}</td></tr>` : ""}`;
   }).join("");
 }
 function kiwiTable(k) {
-  return `<div class="tscroll"><table><thead><tr><th>Band</th><th>Modes</th><th>Centre MHz</th><th title="The receiver's channel width (Admin > Control > Receiver bandwidth)">Width</th><th title="IQ arriving against the channel's rate">IQ arriving</th><th title="Average power of the channel, dB below full scale">Level</th><th title="Times the channel had to connect again">Reconnects</th></tr></thead><tbody>${kiwiRows(k)}</tbody></table></div>`;
+  return `<div class="tscroll"><table><thead><tr><th>Band</th><th>Modes</th><th>Centre MHz</th><th title="The receiver's channel width (Admin > Control > Receiver bandwidth)">Width</th><th title="IQ arriving against the channel's rate">IQ arriving</th><th title="Average power of the channel, dB below full scale">Level</th><th title="Times the channel had to connect again">Reconnects</th></tr></thead><tbody>${kiwiRows(k)}</tbody></table></div>${kiwiFast(k)}`;
+}
+// A 36 kHz Web-888 sends 2.6 % more than it announces (0.39.1): OctoSkim measures each channel and resamples. One line.
+function kiwiFast(k) {
+  const c = (k.channels || []).filter(x => x.corrected && x.true_rate);
+  if (!c.length) return "";
+  const r = Math.round(c.reduce((a, x) => a + x.true_rate, 0) / c.length), set = c[0].rate;
+  return `<div class="sub" style="margin-top:6px">The receiver sends ${r.toLocaleString()} IQ samples a second, not the ${set.toLocaleString()} it announces (${((r / set - 1) * 100).toFixed(1)} % fast). OctoSkim corrects it${c.length < (k.channels || []).length ? " on " + c.map(x => x.band + " m").join(", ") : ""}.</div>`;
 }
 // The Flex's frequency against the GPS-corrected Web-888, from FT8 messages both decoded in the same slot.
 function kiwiFreqCheck(k) {
