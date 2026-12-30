@@ -36,6 +36,30 @@
 <h1>Release notes</h1><p class="lead">What changed in each version. Downloads are on
 <a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.39.1 (not released yet)</h2>
 <ul><li>
+<b>Web-888 page</b> across the top, next to Status and Settings, when the Web-888 module is on: address, password, how to use it, the band and mode grid, the receiver&#x27;s own figures, the channels now and the Flex frequency check, with its own Save. It was a section hidden in Settings. Status keeps a one-line summary with a link.
+</li><li>
+<b>Flex and Web-888, just the Flex, or just the Web-888</b>: the first question of the first-start setup (&quot;What do you have?&quot;), also under Settings &gt; Radio and on the Web-888 page. Just a Web-888 skips the Flex steps in the setup and hides the Flex&#x27;s parts: the Flex settings, Bands and slices, Schedule, APRS, Antennas, Amplifier and Antenna Genius, and on the Status page the radio health and radio clock. The server also leaves the schedule, APRS, amplifier and Antenna Genius off in that case.
+</li><li>
+<b>FST4W and FST4 from the Web-888</b> on 630 m and 2200 m: two new rows in the Web-888&#x27;s grid (FST4 module on). Decoded from the same channel as WSPR, with the periods set for the Flex&#x27;s 630/2200 m (else FST4W-120 and FST4-60). FST4W goes to WSPRnet, FST4 to PSKReporter, both tagged Web-888 on the FT8/FT4/FST4 and WSPR pages. Kiwi letters <code>F</code> (FST4W) and <code>S</code> (FST4) in <code>kiwi_ch</code>.
+</li><li>
+Web-888: the channel count is read from the receiver (its /status page: 12 on a Web-888, 4 or 8 on a KiwiSDR) and OctoSkim never plans more channels than that. The Web-888 page also shows how many channels others use, and the receiver&#x27;s GPS satellites, fixes a minute and software version (read once a minute).
+</li><li>
+<b>Keep the Flex on frequency from the Web-888&#x27;s GPS</b> (Web-888 page): a &quot;Correct the Flex&quot; button sets the Flex&#x27;s frequency offset (the one in SmartSDR Settings &gt; Radio Setup &gt; RX, &quot;radio set freq_error_ppb&quot;) from the frequency check, and a tick box keeps doing it on its own, like a GPSDO but from FT8: whenever the Flex is 50 ppb or more off, at most every 20 minutes. Only with the Web-888&#x27;s GPS locked and at least 20 FT8 messages both heard with a steady reading. After each change OctoSkim checks the fresh readings; if it got worse instead of better it sets the opposite once, and a &quot;Put back&quot; button restores the old value.
+</li><li>
+<b>Web-888 GPS on the Status page</b>: the GPS card shows the Web-888&#x27;s satellites, fixes a minute, its ADC clock and how often the GPS corrected it, its grid (and an amber note if it isn&#x27;t OctoSkim&#x27;s), and the position and height entered on it. On a Flex without a GPS the card says so above the Web-888&#x27;s figures; with a Flex GPS both show.
+</li><li>
+<b>Fix: a Web-888 at &quot;Receiver bandwidth 36 kHz&quot; sends 2.6 % more IQ than it says</b> (36,923 samples a second, announced as 36,000; seen on VE6KDX&#x27;s and VE6JY&#x27;s for hours). Read as 36,000, every frequency away from the channel&#x27;s centre was 2.6 % off and every period 2.6 % long: WSPR sharing a channel with FT8 never decoded, FT8 and CW frequencies were off (the Flex check&#x27;s spread). OctoSkim now measures each channel&#x27;s real rate against the PC clock (first after 35 s, then refined) and resamples it to the announced rate. The Web-888 page says so under the channel and shows the real &quot;IQ arriving&quot; figure (it was capped at 100 %). 12 and 24 kHz channels that send what they say are untouched.
+</li><li>
+Fix: &quot;IQ arriving&quot; for a Web-888 channel showed 470-2800 % on the first look after a start (it divided every frame since the channel started by a few seconds). It now starts counting at the first look; the Console shows it too (it showed &quot;IQ lost –&quot;).
+</li><li>
+Fix: the Console&#x27;s CW spot list for a band mixed the Flex&#x27;s and the Web-888&#x27;s spots. CW and RTTY spots now carry their receiver; the CW and RTTY pages tag the Web-888&#x27;s.
+</li><li>
+Fix: just a Web-888, the Console opened on &quot;Nothing running&quot; instead of the first Web-888 channel, and showed an empty SLICES list.
+</li><li>
+tools/kiwisim: <code>--true-rate</code> sends faster than announced (like a 36 kHz Web-888) and <code>--band-tag</code> makes the WSPR test station&#x27;s power name its band, to check each band&#x27;s spots carry the right band.
+</li><li>
+tools/kiwisim: answers /status (<code>--channels 12</code>, <code>--others N</code> channels used by others, <code>--gps-good</code>, <code>--fixes-min</code>), and <code>--fst4-dir</code> plays FST4-60 recordings on 630/2200 m.
+</li><li>
 Help: all 20 screenshots retaken on 0.39.0 (simulated FLEX-6700 next to a simulated Web-888), plus three new ones: Settings &gt; Web-888, the Status page&#x27;s Web-888 card and the Console on a Web-888 channel.
 </li><li>
 Help: the Console-on-an-FT8-slice picture now shows. The help builder skipped image names with a digit in them (<code>console_ft8</code>).
@@ -44,7 +68,7 @@ tools/kiwisim: <code>--ft8-dir</code> and <code>--wspr-dir</code> play your own 
 </li></ul>
 <h2>0.39.0 (2026-12-28): Web-888 and KiwiSDR receivers</h2>
 <ul><li>
-<b>Web-888 / KiwiSDR as an extra receiver</b> (new module, Settings &gt; Modules, then Settings &gt; Web-888). OctoSkim takes IQ from up to 13 receiver channels over the receiver&#x27;s own network protocol and decodes WSPR, FT8, FT4, CW and RTTY from them with the same decoders as the Flex. Spots and uploads are the station&#x27;s own (WSPRnet, PSKReporter, telnet, Spots page). Use it <b>next to the Flex</b> for more bands, or for the same bands to compare antennas and receivers (WSPRnet and PSKReporter get one report per station; a tick box leaves the Flex&#x27;s bands to the Flex instead), or <b>on its own</b>, with no Flex at all.
+<b>Web-888 / KiwiSDR as an extra receiver</b> (new module, Settings &gt; Modules, then Settings &gt; Web-888). OctoSkim takes IQ from up to 12 receiver channels (a Web-888 has 12) over the receiver&#x27;s own network protocol and decodes WSPR, FT8, FT4, CW and RTTY from them with the same decoders as the Flex. Spots and uploads are the station&#x27;s own (WSPRnet, PSKReporter, telnet, Spots page). Use it <b>next to the Flex</b> for more bands, or for the same bands to compare antennas and receivers (WSPRnet and PSKReporter get one report per station; a tick box leaves the Flex&#x27;s bands to the Flex instead), or <b>on its own</b>, with no Flex at all.
 </li><li>
 Channels are planned for the receiver&#x27;s channel width (12, 24 or 36 kHz, read from the receiver): as many modes of a band as fit share one channel, the rest get another. CW and RTTY ride along where the channel reaches their segment.
 </li><li>
@@ -1129,7 +1153,7 @@ WSPRnet upload; one log line per decode; fix for decodes with an unresolved (has
 Headless SmartSDR API client: DAX audio from every slice of one station, wsprd decoder, spots on the panadapter.
 </li></ul></div>
 </main>
-<footer><div class="wrap">OctoSkim 0.39.0 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
+<footer><div class="wrap">OctoSkim 0.39.1 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
 <a href="https://github.com/Karl-VE6KDX/OctoSkim/blob/main/LICENSE">GNU GPL v3</a> · <a href="https://github.com/Karl-VE6KDX/OctoSkim">Source on GitHub</a><br>
 OctoSkim is not affiliated with or endorsed by FlexRadio. FlexRadio, SmartSDR and FLEX-6000/8000 are trademarks of their owners.</div></footer>
 </body></html>
