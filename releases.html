@@ -34,7 +34,33 @@
 <b>Octo<span>Skim</span></b></a><nav><a href="index.html">Home</a><a href="download.html">Download</a><a href="guide.html">User Guide</a><a href="releases.html" class=on>Release Notes</a><a href="support.html">Support</a><a href="about.html">About</a></nav></div></header>
 <main class="wrap">
 <h1>Release notes</h1><p class="lead">What changed in each version. Downloads are on
-<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.39.1 (not released yet)</h2>
+<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.40.0 (not released yet): updates, cross-site protection, an easier start</h2>
+<ul><li>
+<b>Update notice</b>: a minute after start and once a day OctoSkim asks GitHub for the newest release (Settings &gt; Updates, on by default; nothing about the station is sent). A newer one shows as a line under the header with What&#x27;s new and Not now. Settings &gt; Updates shows the version running and the latest, with Check now.
+</li><li>
+<b>One-click update on Windows</b>: Update now downloads the release&#x27;s setup (setup.exe, or setup.zip unpacked with Windows&#x27; own tar.exe), checks its SHA-256 against GitHub&#x27;s, and runs it 30 s after the next even minute, between WSPR slots. The installer closes OctoSkim, installs over it (settings kept) and starts it again as the signed-in user, without a new browser window. Only for a copy installed with the setup and run with the normal settings file. Windows asks for permission (UAC) each time.
+</li><li>
+<b>Automatic updates on Windows</b> (Settings &gt; Updates, off by default): a new version found by the daily look is installed the same way, once per version. The permission prompt still needs a Yes; unanswered, the old version keeps running. Linux gets the notice with a link only.
+</li><li>
+Installer: <code>/S /RELAUNCH</code> (what OctoSkim runs) starts OctoSkim again after a silent install, and a silent install keeps the desktop as it was (no desktop shortcut added back).
+</li><li>
+<b>Security: cross-site requests refused.</b> Before, any web page open in the browser on the OctoSkim PC (or anywhere, with no password set) could send OctoSkim a hidden form: stop skimming, change settings, change the Flex&#x27;s frequency offset. And a &quot;DNS rebinding&quot; trick could read the settings, Web-888 and cluster passwords included. Now every change must carry a header only OctoSkim&#x27;s own page sends, and OctoSkim answers only when it&#x27;s opened by an IP address, localhost or this PC&#x27;s own name (with or without a domain, such as <code>shack-pc.local</code>). Opening it by another name (a VPN or DNS name of your own) needs <code>web_hosts=name1,name2</code> in the settings file.
+</li><li>
+<b>Fix: &quot;Correct the Flex&quot; said &quot;didn&#x27;t help&quot; when it had worked</b> (VE6KDX 30-Dec). The radio only uses a new frequency offset once a slice or panadapter is tuned, so the check kept measuring the old offset until the next band-set change. OctoSkim now steps its own slices and IQ panadapters 10 Hz and back right after the change, and the check uses only FT8 slots that start after it.
+</li><li>
+<b>One &quot;Flex frequency&quot; choice on the Web-888 page</b>: Off, Show how far the Flex is off, or Keep the Flex corrected. It replaces the two tick boxes &quot;Check the Flex&#x27;s frequency&quot; and &quot;Keep the Flex on frequency&quot; (same settings underneath, so nothing changes on upgrade).
+</li><li>
+Status &gt; GPS: the Web-888&#x27;s <b>Position (set on the Web-888)</b> says it&#x27;s the location typed in on the Web-888&#x27;s admin page (Public), or its guess from the internet address, not a GPS fix; the amber grid note says where to change it.
+</li><li>
+<b>An easier first start</b>: the setup&#x27;s modules step shows WSPR and FT8 (on) next to FST4, CW and RTTY, and folds APRS, Spots, Schedule, Antennas, Amplifier, Antenna Genius and the rest under More modules, all off. Existing setups keep their modules.
+</li><li>
+<b>More settings</b>: rarely needed rows are folded under &quot;More settings&quot; on Bands and slices (narrow WSPR filter, AGC, noise tools, WNB, preamp per antenna, pan zoom, slow pans), Performance (decoder threads, FT8/FT4 depth) and Troubleshooting (detailed log, slot audio, DAX). The browser remembers whether it&#x27;s open.
+</li><li>
+<b>Where bands are set</b>: a line at the top of the Schedule page, Settings &gt; Bands and slices and the Web-888 page says which of them sets which bands now, with links to the others.
+</li><li>
+Removed: copying settings over from FlexSkim (OctoSkim&#x27;s name up to 0.31.0) on first start, in the .deb and in the Windows installer. Logins made with a Settings password still work.
+</li></ul>
+<h2>0.39.1 (2026-12-30): Web-888 page, Web-888 on its own, FST4 from the Web-888, Flex kept on frequency</h2>
 <ul><li>
 <b>Web-888 page</b> across the top, next to Status and Settings, when the Web-888 module is on: address, password, how to use it, the band and mode grid, the receiver&#x27;s own figures, the channels now and the Flex frequency check, with its own Save. It was a section hidden in Settings. Status keeps a one-line summary with a link.
 </li><li>
@@ -1153,7 +1179,7 @@ WSPRnet upload; one log line per decode; fix for decodes with an unresolved (has
 Headless SmartSDR API client: DAX audio from every slice of one station, wsprd decoder, spots on the panadapter.
 </li></ul></div>
 </main>
-<footer><div class="wrap">OctoSkim 0.39.1 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
+<footer><div class="wrap">OctoSkim 0.40.0 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
 <a href="https://github.com/Karl-VE6KDX/OctoSkim/blob/main/LICENSE">GNU GPL v3</a> · <a href="https://github.com/Karl-VE6KDX/OctoSkim">Source on GitHub</a><br>
 OctoSkim is not affiliated with or endorsed by FlexRadio. FlexRadio, SmartSDR and FLEX-6000/8000 are trademarks of their owners.</div></footer>
 </body></html>
