@@ -101,6 +101,18 @@ static void handle_conn(int fd, bool local) {
     for (char *h = strstr(buf, "\r\n"); h && h < hdr_end; h = strstr(h + 2, "\r\n"))
     {
         if (strncasecmp(h + 2, "Content-Length:", 15) == 0) clen = strtoul(h + 17, NULL, 10);
+        if (strncasecmp(h + 2, "X-OctoSkim:", 11) == 0) req.own_page = true;
+        if (strncasecmp(h + 2, "Host:", 5) == 0) {
+            const char *v = h + 7;
+            while (*v == ' ') ++v;
+            size_t k = 0;
+            if (*v == '[') { // [IPv6]:port
+                while (k + 1 < sizeof(req.host) && v[k] && v[k] != ']' && v[k] != '\r') { req.host[k] = v[k]; ++k; }
+                if (v[k] == ']' && k + 1 < sizeof(req.host)) req.host[k] = ']', ++k;
+            } else
+                while (k + 1 < sizeof(req.host) && v[k] && v[k] != ':' && v[k] != '\r' && v[k] != ' ') { req.host[k] = v[k]; ++k; }
+            req.host[k] = '\0';
+        }
         if (strncasecmp(h + 2, "X-OctoSkim-Token:", 17) == 0) {
             const char *v = h + 19;
             while (*v == ' ') ++v;

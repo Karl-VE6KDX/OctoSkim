@@ -115,6 +115,9 @@ struct config {
     char kiwi_host[128];   ///< Web-888 / KiwiSDR receiver address, host[:port] (0.39.0); "" = none
     char kiwi_pass[64];    ///< its user password ("" = none set)
     bool kiwi_only;        ///< no Flex: run on the Web-888 alone
+    char web_hosts[256];   ///< more names the page may be opened by, "shack.example.net,pi" (0.40.0, settings file only)
+    bool update_check;     ///< look for a new version once a day (0.40.0, on by default)
+    bool update_auto;      ///< install a new version by itself (Windows, 0.40.0, off by default)
     bool flex_cal_auto;    ///< keep the Flex's frequency offset corrected from the GPS-locked Web-888 (0.39.1)
     bool kiwi_skip;        ///< leave modes the Flex already has on a band to the Flex (default: run both, to compare)
     bool kiwi_nocal;       ///< don't spend a channel checking the Flex's frequency against the Web-888's GPS
@@ -150,7 +153,6 @@ int config_save(const struct config *c, const char *path);
 int config_set(struct config *c, const char *key, const char *value);
 /// Default path: $XDG_CONFIG_HOME/octoskim/octoskim.conf or ~/.config/octoskim/octoskim.conf
 void config_default_path(char *out, size_t len);
-int config_migrate_old(const char *new_path);
 /// Writes the settings as a JSON object.
 int config_to_json(const struct config *c, char *out, size_t len);
 

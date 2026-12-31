@@ -37,8 +37,14 @@ document.querySelectorAll('input[name="rig"], input[name="rigK"]').forEach(r => 
   if (fromTab && r.value === "flex") { goTo("settings/radio"); toast("The Web-888 is off now. Press Save and apply to keep it."); }
 }));
 
+// The first start shows the decoders up front and folds the rest away (0.40.0); Settings > Modules shows them all.
+const WZ_MAIN = ["wspr", "ft8", "fst4", "cw", "rtty"];
 function modCards(boxId) {
-  $(boxId).innerHTML = MODS.map(([k, name, what]) =>
+  if (boxId === "wzMods") { modCardsIn("wzMods", MODS.filter(m => WZ_MAIN.includes(m[0]))); modCardsIn("wzModsMore", MODS.filter(m => !WZ_MAIN.includes(m[0]))); return; }
+  modCardsIn(boxId, MODS);
+}
+function modCardsIn(boxId, list) {
+  $(boxId).innerHTML = list.map(([k, name, what]) =>
     `<button type="button" class="modcard${modsOn.has(k) ? " on" : ""}${FLEX_MODS.includes(k) && boxId === "modGrid" ? " flexonly" : ""}" data-m="${k}" aria-pressed="${modsOn.has(k)}">
       <span class="sw"><i></i></span><span><b>${name}</b><small>${what}</small></span></button>`).join("");
   $(boxId).querySelectorAll(".modcard").forEach(b => b.addEventListener("click", () => {
@@ -96,7 +102,7 @@ function wzRender() {
   $("wzMsg").textContent = "";
   if (page === 1) wzFound();
   if (page === 5) { // the modules that need a Flex don't show for just a Web-888
-    $("wzMods").querySelectorAll(".modcard").forEach(c => c.classList.toggle("hidden", wzRig() === "kiwi" && FLEX_MODS.includes(c.dataset.m) || c.dataset.m === "kiwi"));
+    document.querySelectorAll("#wzMods .modcard, #wzModsMore .modcard").forEach(c => c.classList.toggle("hidden", wzRig() === "kiwi" && FLEX_MODS.includes(c.dataset.m) || c.dataset.m === "kiwi"));
   }
 }
 async function wzFound() {
@@ -295,3 +301,12 @@ function initGuide() {
   document.querySelectorAll("#form .hint:not([id]), p.intro, .modcard small").forEach(glossWrap);
 }
 initGuide();
+
+// "More settings" (0.40.0): rarely used rows stay folded until opened; this browser remembers the choice.
+document.querySelectorAll("details.more").forEach(d => {
+  d.open = localStorage.getItem("moreOpen") === "1";
+  d.addEventListener("toggle", () => {
+    localStorage.setItem("moreOpen", d.open ? "1" : "0");
+    document.querySelectorAll("details.more").forEach(o => { if (o.open !== d.open) o.open = d.open; });
+  });
+});

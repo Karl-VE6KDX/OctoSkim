@@ -15,6 +15,8 @@ struct http_request {
     size_t body_len;
     bool local;         ///< From this computer (loopback, or its own address)
     char token[72];     ///< X-OctoSkim-Token header (optional password, 0.28.0), "" if none
+    char host[128];     ///< Host header without the port, "" if none (0.40.0: refuse other names, DNS rebinding)
+    bool own_page;      ///< X-OctoSkim header present: sent by OctoSkim's own page (0.40.0: other web pages can't add it)
 };
 
 struct http_response {

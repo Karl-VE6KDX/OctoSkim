@@ -11,6 +11,7 @@ RequestExecutionLevel admin
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 Name "OctoSkim ${VERSION}"
 OutFile "${OUT}"
@@ -26,7 +27,7 @@ VIAddVersionKey "LegalCopyright" "VE6KDX, GPL-3.0"
 !define MUI_ICON "${SRC}\octoskim.ico"
 !define MUI_UNICON "${SRC}\octoskim.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This installs OctoSkim ${VERSION}, the WSPR, FST4, FT8/FT4 and CW skimmer for FlexRadio.$\r$\n$\r$\nIf OctoSkim is running, it will be closed first. Your settings are kept.$\r$\n$\r$\nOctoSkim used to be called FlexSkim. If FlexSkim is installed, it is removed first and OctoSkim takes over its settings."
+!define MUI_WELCOMEPAGE_TEXT "This installs OctoSkim ${VERSION}, the WSPR, FST4, FT8/FT4 and CW skimmer for FlexRadio.$\r$\n$\r$\nIf OctoSkim is running, it will be closed first. Your settings are kept."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\OctoSkim.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start OctoSkim now"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\HELP.html"
@@ -58,20 +59,6 @@ FunctionEnd
 
 Section "OctoSkim (required)" SecMain
   SectionIn RO
-  ; OctoSkim was called FlexSkim up to 0.31.0: remove the old program (its uninstaller keeps %APPDATA%\FlexSkim,
-  ; which OctoSkim copies into %APPDATA%\OctoSkim on its first start)
-  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\FlexSkim" "UninstallString"
-  ReadRegStr $1 HKLM "Software\FlexSkim" "InstallDir"
-  ${If} $0 != ""
-  ${AndIf} $1 != ""
-    DetailPrint "Removing FlexSkim (the old name of OctoSkim)"
-    nsExec::Exec 'taskkill /IM FlexSkim.exe'
-    Sleep 1500
-    nsExec::Exec 'taskkill /F /IM FlexSkim.exe'
-    ExecWait '"$1\Uninstall.exe" /S _?=$1'
-    Delete "$1\Uninstall.exe"
-    RMDir "$1"
-  ${EndIf}
   ; close a running copy, or its files can't be replaced
   nsExec::Exec 'taskkill /IM OctoSkim.exe'
   Sleep 1500
@@ -109,8 +96,24 @@ Section "OctoSkim (required)" SecMain
 SectionEnd
 
 Section "Desktop shortcut" SecDesk
+  ; an update OctoSkim runs itself (/S) keeps the desktop as the person left it
+  ${If} ${Silent}
+  ${AndIfNot} ${FileExists} "$DESKTOP\OctoSkim.lnk"
+    Return
+  ${EndIf}
   CreateShortcut "$DESKTOP\OctoSkim.lnk" "$INSTDIR\OctoSkim.exe" "" "$INSTDIR\octoskim.ico"
 SectionEnd
+
+; 0.40.0: "Update now" in OctoSkim runs this setup with /S /RELAUNCH. Start the new OctoSkim again afterwards, through
+; Explorer so it runs as the signed-in user and not with the installer's admin rights.
+Function .onInstSuccess
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  ${IfNot} ${Errors}
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\OctoSkim.exe"'
+  ${EndIf}
+FunctionEnd
 
 Section /o "Start OctoSkim when I sign in to Windows" SecStart
   CreateShortcut "$SMSTARTUP\OctoSkim.lnk" "$INSTDIR\OctoSkim.exe" "" "$INSTDIR\octoskim.ico" 0 SW_SHOWMINIMIZED
