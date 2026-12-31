@@ -2,6 +2,7 @@
 /// @file ftx_replay.c
 /// @brief Runs an IQ recording from OctoSkim's "Record 60 s" (float WAV, I left, Q right) through the FT8/FT4
 /// decoder. Usage: ftx_replay <file.wav> <band> <centre MHz> <UTC start, e.g. 2026-12-12T21:47:22> [offset s]
+/// FTX_WIDE=1 also looks for FT8 anywhere in the recording; FTX_EXTRA="14.090,14.084/4" adds typed frequencies.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +17,8 @@ static void on_dec(const struct ftx_decode *d, void *user) {
     char hms[16];
     const time_t t = (time_t) d->slot;
     strftime(hms, sizeof(hms), "%H%M%S", gmtime(&t));
-    printf("%s %s %s %4d %5.1f %11.6f %-22s call=%s grid=%s%s\n", hms, d->band, d->mode, d->snr_db, d->dt_s, d->freq_mhz,
-           d->text, d->call, d->grid, d->cq ? " CQ" : "");
+    printf("%s %s %s %4d %5.1f %11.6f %-22s call=%s grid=%s%s%s\n", hms, d->band, d->mode, d->snr_db, d->dt_s, d->freq_mhz,
+           d->text, d->call, d->grid, d->cq ? " CQ" : "", d->off ? " OFF" : "");
     ++ndec;
 }
 
@@ -54,7 +55,9 @@ int main(int argc, char **argv) {
     tm.tm_year -= 1900;
     tm.tm_mon -= 1;
     double t0 = (double) timegm(&tm) + (argc > 5 ? atof(argv[5]) : 0.0);
-    struct ftx_band *b = ftx_band_start(argv[2], atof(argv[3]), (int) rate, on_dec, NULL);
+    ftx_extra_config(getenv("FTX_EXTRA"));
+    struct ftx_band *b = ftx_band_start_ex(argv[2], atof(argv[3]), (int) rate, on_dec, NULL, false, false,
+                                           getenv("FTX_WIDE") != NULL);
     if (!b) return fprintf(stderr, "band not covered\n"), 1;
     printf("%u samples/s, decoding %s\n", rate, ftx_band_describe(b));
     static float buf[2 * 96000];

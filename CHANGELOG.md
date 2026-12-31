@@ -4,7 +4,15 @@ The version is set once, in `CMakeLists.txt` (`project(octoskim VERSION x.y.z ..
 web page header, in WSPRnet's User-Agent (`OctoSkim-x.y.z`; the spot list's Version column gets `OctoSkim` + the middle number, e.g. `OctoSkim32`) and in the .deb package name. `octoskim --version` prints it.
 Bump the last number for fixes and the middle one for new features.
 
-## 0.40.0 (not released yet): updates, cross-site protection, an easier start
+## 0.41.0 (not released yet): band hopping, FT8 off the usual frequency
+
+- **Band hopping** (GitHub issue #7, VE2FXL): a Schedule time slot's band set can have up to 4 **hopping slices**. Each has one mode (WSPR, FT8 or FT4), a list of bands and an antenna. It moves to the next band in its list when a band is quiet: fewer than 3 decodes in the last minute for FT8/FT4 (judged after 75 s), or in its last whole slot for WSPR (WSPR moves only on an even minute, so at least 4 minutes per band). **Move on after N min** also leaves a busy band after that long, unless **Stay while busy** is ticked. Bands another receiver of the set already has are skipped. The slice is retuned in place just before the next cycle, so no slot is lost. The Schedule page shows where each hopping slice is now, since when and its decodes; the log says `[hop] FT8 hopping slice 1: 40m -> 30m (quiet after 78 s)`. Hopping slices count as one slice each for the radio.
+- **FT8 off the usual frequency** (GitHub issue #17, VE2FXL): Settings > Bands and slices > **FT8 off the usual frequency** looks at the whole of every IQ stream each FT8 cycle for FT8-shaped signals (even 50 Hz tone groups; CW carriers and RTTY pairs are left out) and decodes up to 4 more 3 kHz windows per band, at Normal depth without AP, after the usual windows and only while the PC keeps up. Off by default.
+- **Extra FT8/FT4 frequencies**: dial frequencies you type in (for example `14.090, 7.056, 14.084/4`) are decoded every cycle wherever an IQ stream reaches them.
+- Decodes from these windows are tagged **off freq** on the FT8/FT4 Decodes list (filter: Off the usual frequency) and go to the panadapter, PSKReporter, the telnet port and WSJT-X UDP like the rest. A signal that two windows both reach is reported once. The setting shows which part of each band the IQ streams cover.
+- The FT8/FT4 decode queue now puts the usual windows first, so the extra windows never delay them.
+
+## 0.40.0 (2026-12-31): updates, cross-site protection, an easier start
 
 - **Update notice**: a minute after start and once a day OctoSkim asks GitHub for the newest release (Settings > Updates, on by default; nothing about the station is sent). A newer one shows as a line under the header with What's new and Not now. Settings > Updates shows the version running and the latest, with Check now.
 - **One-click update on Windows**: Update now downloads the release's setup (setup.exe, or setup.zip unpacked with Windows' own tar.exe), checks its SHA-256 against GitHub's, and runs it 30 s after the next even minute, between WSPR slots. The installer closes OctoSkim, installs over it (settings kept) and starts it again as the signed-in user, without a new browser window. Only for a copy installed with the setup and run with the normal settings file. Windows asks for permission (UAC) each time.

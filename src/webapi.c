@@ -64,6 +64,7 @@
 #include "web_assets.h"
 #include "wsprnet.h"
 #include "update.h"
+#include "hop.h"
 #include "kiwi.h"
 
 #include "app.h"
@@ -765,7 +766,7 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
                 if (*q == '"' || *q == '\\' || (unsigned char) *q < 0x20) *q = '?';
             snprintf(temp_json, sizeof(temp_json), "\"radio_temp\":{\"c\":%.1f,\"name\":\"%s\"}", temp_c, temp_name);
         }
-        char extra[4400];
+        char extra[6400];
         snprintf(extra, sizeof(extra),
                  "%s,\"version\":\"" OCTOSKIM_VERSION "\",\"profiles\":\"%s\",\"want_run\":%s,\"radio_model\":\"%s\",\"max_slices\":%d,"
                  "\"upload\":{\"enabled\":%s,\"available\":%s,\"sent\":%lu,\"failed\":%lu,\"queued\":%d}",
@@ -853,6 +854,14 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
             const size_t el3 = strlen(extra);
             extra[el3] = ',';
             amp_state_json(extra + el3 + 1, sizeof(extra) - el3 - 1);
+            { // band hopping (0.41.0)
+                const size_t el4 = strlen(extra);
+                struct jbuf hj;
+                jbuf_init(&hj, extra + el4, sizeof(extra) - el4);
+                jbuf_raw(&hj, ",");
+                hop_json(&hj);
+                if (hj.overflow) extra[el4] = '\0';
+            }
         }
         char *buf = malloc(16384);
         respond_json(resp, buf, buf ? state_json(buf, 16384, extra) : -1);
@@ -992,9 +1001,9 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
         return;
     }
     if (get && !strcmp(req->path, "/api/config")) {
-        char *buf = malloc(16384);
+        char *buf = malloc(65536); // 16 band sets with hopping slices can pass 16 KB (0.41.0)
         pthread_mutex_lock(&g.cfg_lock);
-        const int n = buf ? config_to_json(&g.cfg, buf, 16384) : -1;
+        const int n = buf ? config_to_json(&g.cfg, buf, 65536) : -1;
         pthread_mutex_unlock(&g.cfg_lock);
         respond_json(resp, buf, n);
         return;
@@ -1094,13 +1103,13 @@ void web_handler(const struct http_request *req, struct http_response *resp) {
     if (post && !strcmp(req->path, "/api/config")) {
         static const char *keys[] = {"host",   "station",       "slices", "first_dax", "gain",
                                      "decoders", "wspr_threads", "call",        "grid",   "upload",    "manage_slices",
-                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "flex_cal_auto", "update_check", "update_auto", "modules", "setup_done"};
+                                     "freqs",  "antenna",       "autostart", "keep_slice", "multiflex", "standalone", "ants", "stop_profile", "narrow_filter", "mute_slices", "slice_agc", "dsp_off", "wnb", "rfgain", "light_display", "pan_zoom_khz", "amp_mhz", "remote_control", "cw_bands", "iq_rate", "iq_auto", "scp", "ftx", "ftx_wide", "ftx_extra", "psk", "telnet_port", "wsjtx_udp", "plan1", "plan2", "plan3", "plan4", "plan5", "plan6", "plan7", "plan8", "plan9", "plan10", "plan11", "plan12", "plan13", "plan14", "plan15", "plan16", "sched_on", "sched", "sched_plan", "adif_path", "lotw_path", "n1mm_port", "cluster", "cluster_call", "cluster_pan", "spot_color", "log_detail", "save_wspr", "wspr_deep", "ftx_depth", "wspr60", "lf630", "lf2200", "aprs", "aprs_mhz", "aprs_ant", "aprs_hf", "igate", "igate_call", "igate_server", "igate_beacon", "igate_comment", "position", "ag", "ag_host", "ag_map", "ant_info", "kiwi_host", "kiwi_pass", "kiwi_ch", "kiwi_only", "kiwi_nocal", "kiwi_skip", "flex_cal_auto", "update_check", "update_auto", "modules", "setup_done"};
         pthread_mutex_lock(&g.cfg_lock);
         struct config c = g.cfg;
         pthread_mutex_unlock(&g.cfg_lock);
         static char err[256];
         for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
-            char v[640];
+            char v[1700];
             if (http_param(req->body, keys[i], v, sizeof(v)) != 0) continue;
             if (!req->local && !strcmp(keys[i], "remote_control")) continue; // only the PC running OctoSkim decides
             if (config_set(&c, keys[i], v) != 0) {

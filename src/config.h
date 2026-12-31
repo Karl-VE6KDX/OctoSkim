@@ -12,6 +12,17 @@
 #define MAX_SCHED 12
 
 /// A saved band plan: the managed slices (frequencies + antennas) and the CW skimmer bands, under a name.
+#define MAX_HOP 4        ///< hopping slices per band set (0.41.0)
+#define MAX_HOP_BANDS 14 ///< bands one of them goes round
+/// A slice that moves round a list of bands (0.41.0, Schedule time slots): one mode, given by the frequencies.
+struct hopper {
+    int n;
+    double mhz[MAX_HOP_BANDS]; ///< dial frequencies in the order it visits them
+    char ant[8];               ///< its antenna, "" = the default
+    int move_min;              ///< move on after this many minutes even when busy, 0 = only when quiet
+    bool stay;                 ///< stay while busy (ignore move_min while the band has activity)
+};
+
 struct plan {
     char name[24];
     int nfreqs;
@@ -23,6 +34,8 @@ struct plan {
     bool has_lf;     ///< the plan carries its own 630 m / 2200 m modes (0.28.1); old plans follow Settings
     char lf630[24];  ///< same format as config lf630
     char lf2200[24];
+    int nhop;                    ///< hopping slices (0.41.0)
+    struct hopper hop[MAX_HOP];
 };
 
 struct config {
@@ -61,6 +74,8 @@ struct config {
     bool rtty;             ///< runtime (config_effective): decode RTTY on the CW bands' streams (RTTY module on, 0.38.0)
     bool scp;              ///< CW: use (and download weekly) the Super Check Partial known-calls list
     bool ftx;              ///< also decode FT8/FT4 where the CW IQ streams cover them
+    bool ftx_wide;         ///< 0.41.0: also look for FT8 anywhere in the IQ streams (DXpeditions off the usual frequency)
+    char ftx_extra[128];   ///< 0.41.0: extra FT8/FT4 dial frequencies always decoded where a stream covers them, "14.090,7.056,14.084/4"
     bool psk;              ///< report CW/FT8/FT4 spots to PSKReporter
     int telnet_port;       ///< CW Skimmer-style telnet spot port, 0 = off
     char wsjtx_udp[64];    ///< "host:port" for WSJT-X-style UDP decode messages, "" = off

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "state.h"
+#include "hop.h"
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -160,6 +161,7 @@ int state_quiet_min(const struct slice_status *s, int64_t now, int *before) {
 }
 
 void state_add_decode(const struct decode_entry *e) {
+    hop_note(e->dial_hz, e->slot); // band hopping counts activity per dial (0.41.0)
     if (!hist) return;
     pthread_mutex_lock(&lock);
     struct decode_entry *d = &hist[(hist_head + hist_count) % STATE_HISTORY];

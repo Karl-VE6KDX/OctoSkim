@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 
@@ -30,6 +31,9 @@
 #define MAX_DECODED 60
 #define LDPC_ITER 25
 #define MIN_SCORE 10
+#define NWIDE 4      // windows off the usual frequency per band and cycle (0.41.0)
+#define MAX_EXTRA 8  // typed extra frequencies
+#define CELL_HZ 6.25
 
 static const struct {
     const char *band;
@@ -104,7 +108,7 @@ struct ftx_band {
     int rate;
     ftx_decode_cb cb;
     void *user;
-    char desc[64];
+    char desc[200];
     struct ftx_mode mode[2]; // FT8, FT4
 
     // ring of interleaved IQ, indexed by absolute frame number
@@ -125,6 +129,17 @@ struct ftx_band {
     float *audio;          // up to 15 s of 12 kHz audio
     fftwf_complex *aspec;  // its half spectrum
     fftwf_plan inv4, inv8;
+
+    // 0.41.0: windows off the usual frequencies. xm[0..NWIDE) are picked each FT8 cycle from the spectrum (wide);
+    // xm[NWIDE..NWIDE+nextra) are the typed extra frequencies covered by this stream.
+    bool wide;
+    int nwide, nextra; // windows in use this cycle; typed extras
+    struct ftx_mode xm[NWIDE + MAX_EXTRA];
+    int wctx_wide;           // one a7-free decoder context for the moving windows
+    double lo_mhz, hi_mhz;   // the part of the stream a window may use (90%)
+    float *cell;             // power per 6.25 Hz across lo..hi
+    float *cell_sorted;
+    size_t ncell;
 };
 
 static pthread_mutex_t plan_lock = PTHREAD_MUTEX_INITIALIZER; // FFTW planning isn't thread-safe
@@ -217,15 +232,57 @@ static void parse_fields(const char *text, const ftx_message_offsets_t *off, cha
     }
 }
 
+/// How one window is decoded: its dial (fixed when queued; a moving window's mode changes the next cycle), whether
+/// it's off the usual frequency, the deepest decode and AP.
+struct dopt {
+    double dial;
+    bool off;
+    int maxd;
+    bool ap;
+};
+
+// Decodes of the band's windows in the last cycles, so a signal that two windows both reach is reported once.
+#define SEEN_N 512
+static struct {
+    const void *b;
+    int64_t slot;
+    uint32_t h;
+    int hz;
+} seen_ring[SEEN_N];
+static int seen_head;
+static pthread_mutex_t seen_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t text_hash(const char *t) {
+    uint32_t h = 2166136261u;
+    for (; *t; ++t) h = (h ^ (uint8_t) *t) * 16777619u;
+    return h;
+}
+/// True if this band already reported this message this slot within 200 Hz; else notes it.
+static bool seen_before(const struct ftx_band *b, int64_t slot, const char *text, double mhz) {
+    const uint32_t h = text_hash(text);
+    const int hz = (int) lrint(fmod(mhz * 1e6, 1e7));
+    pthread_mutex_lock(&seen_lock);
+    for (int i = 0; i < SEEN_N; ++i)
+        if (seen_ring[i].b == b && seen_ring[i].slot == slot && seen_ring[i].h == h && abs(seen_ring[i].hz - hz) < 200) {
+            pthread_mutex_unlock(&seen_lock);
+            return true;
+        }
+    seen_ring[seen_head].b = b, seen_ring[seen_head].slot = slot, seen_ring[seen_head].h = h, seen_ring[seen_head].hz = hz;
+    seen_head = (seen_head + 1) % SEEN_N;
+    pthread_mutex_unlock(&seen_lock);
+    return false;
+}
+
 #ifdef HAVE_WSJTX_FTX
-static int decode_wsjtx(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot);
+static int decode_wsjtx(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot,
+                        const struct dopt *o);
 #endif
 
-static int decode_audio(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot) {
+static int decode_audio(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot,
+                        const struct dopt *o) {
 #ifdef HAVE_WSJTX_FTX
     static int use_ftlib = -1; // OCTOSKIM_FTLIB=1: the old ft8_lib decoder, for comparisons
     if (use_ftlib < 0) use_ftlib = getenv("OCTOSKIM_FTLIB") != NULL;
-    if (!use_ftlib) return decode_wsjtx(b, m, audio, n, slot);
+    if (!use_ftlib) return decode_wsjtx(b, m, audio, n, slot, o);
 #endif
     monitor_reset(&m->mon);
     for (size_t pos = 0; pos + (size_t) m->mon.block_size <= n; pos += (size_t) m->mon.block_size)
@@ -267,10 +324,13 @@ static int decode_audio(struct ftx_band *b, struct ftx_mode *m, const float *aud
         bool cq;
         parse_fields(text, &off, call, sizeof(call), grid, sizeof(grid), &cq);
         const struct ftx_decode d = {
-            .band = b->band, .mode = m->name, .slot = slot, .freq_mhz = m->dial_mhz + hz / 1e6,
+            .band = b->band, .mode = m->name, .slot = slot, .freq_mhz = o->dial + hz / 1e6,
             .audio_hz = (int) lrintf(hz), .snr_db = estimate_snr(wf, &cand[i], median), .dt_s = t - 0.5,
-            .text = text, .call = call, .grid = grid, .cq = cq,
+            .text = text, .call = call, .grid = grid, .cq = cq, .off = o->off,
         };
+        if (b->wide || b->nextra) {
+            if (seen_before(b, slot, text, d.freq_mhz)) continue;
+        }
         b->cb(&d, b->user);
     }
     if (getenv("FTX_DEBUG")) {
@@ -336,11 +396,13 @@ static void parse_text(const char *text, char *call, size_t calln, char *grid, s
 
 /// The same audio through WSJT-X 3.0.1's decoder (0.34.0): about three times the decodes of ft8_lib on VE6KDX's
 /// 20 m recordings (21 against 7, identical to WSJT-X's own list).
-static int decode_wsjtx(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot) {
+static int decode_wsjtx(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot,
+                        const struct dopt *o) {
     static _Thread_local struct wsjtx_ftx_result res[200];
-    if (!m->wctx) m->wctx = wsjtx_ftx_ctx_new();
-    const int nr = m->proto == FTX_PROTOCOL_FT8 ? wsjtx_ft8_decode(audio, n, m->wctx, slot, res, 200)
-                                                 : wsjtx_ft4_decode(audio, n, slot, res, 200);
+    int *ctx = m >= b->xm && m < b->xm + NWIDE ? &b->wctx_wide : &m->wctx;
+    if (!*ctx) *ctx = wsjtx_ftx_ctx_new();
+    const int nr = m->proto == FTX_PROTOCOL_FT8 ? wsjtx_ft8_decode_ex(audio, n, *ctx, slot, res, 200, o->maxd, o->ap)
+                                                 : wsjtx_ft4_decode_ex(audio, n, slot, res, 200, o->maxd, o->ap);
     int kept = 0;
     for (int i = 0; i < nr; ++i) {
         const struct wsjtx_ftx_result *r = &res[i];
@@ -349,16 +411,17 @@ static int decode_wsjtx(struct ftx_band *b, struct ftx_mode *m, const float *aud
         bool cq;
         parse_text(r->msg, call, sizeof(call), grid, sizeof(grid), &cq);
         const struct ftx_decode d = {
-            .band = b->band, .mode = m->name, .slot = slot, .freq_mhz = m->dial_mhz + r->audio_hz / 1e6,
+            .band = b->band, .mode = m->name, .slot = slot, .freq_mhz = o->dial + r->audio_hz / 1e6,
             .audio_hz = (int) lrint(r->audio_hz), .snr_db = r->snr_db, .dt_s = r->dt_s,
-            .text = r->msg, .call = call, .grid = grid, .cq = cq,
+            .text = r->msg, .call = call, .grid = grid, .cq = cq, .off = o->off,
         };
+        if ((b->wide || b->nextra) && seen_before(b, slot, r->msg, d.freq_mhz)) continue;
         b->cb(&d, b->user);
         ++kept;
     }
     if (getenv("FTX_DEBUG"))
-        fprintf(stderr, "[ft8 %sm] %s slot %lld: WSJT-X decoder, %d decoded (%d kept)\n", b->band, m->name,
-                (long long) slot, nr, kept);
+        fprintf(stderr, "[ft8 %sm] %s %.4f slot %lld: WSJT-X decoder, %d decoded (%d kept)\n", b->band, m->name,
+                o->dial, (long long) slot, nr, kept);
     return kept;
 }
 #endif
@@ -375,6 +438,8 @@ struct dec_job {
     float *audio;
     size_t n;
     int64_t slot;
+    struct dopt o;
+    bool low; // a window found off the usual frequency: after the others, and dropped when the PC is behind
     struct dec_job *next;
 };
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -396,7 +461,17 @@ static void *q_main(void *arg) {
         q_len--;
         q_busy = j->b;
         pthread_mutex_unlock(&q_lock);
-        decode_audio(j->b, j->m, j->audio, j->n, j->slot);
+        const double period = j->m->proto == FTX_PROTOCOL_FT4 ? 7.5 : 15.0;
+        const double late = now_s() - ((double) j->slot + period);
+        if (j->low && late > 7.0 && late < 60.0) { // a replayed recording is "late" by much more: decode those
+            static double said;
+            static long skipped;
+            skipped++;
+            if (now_s() - said > 600) {
+                fprintf(stderr, "[ft8] the PC is behind: %ld windows off the usual frequencies left out so far\n", skipped);
+                said = now_s();
+            }
+        } else decode_audio(j->b, j->m, j->audio, j->n, j->slot, &j->o);
         free(j->audio);
         free(j);
         pthread_mutex_lock(&q_lock);
@@ -407,7 +482,8 @@ static void *q_main(void *arg) {
 }
 
 /// Queues a copy of the audio for the worker. False if it couldn't (decode it here instead).
-static bool queue_decode(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot) {
+static bool queue_decode(struct ftx_band *b, struct ftx_mode *m, const float *audio, size_t n, int64_t slot,
+                         const struct dopt *o, bool low) {
     static int use_ftlib = -1;
     if (use_ftlib < 0) use_ftlib = getenv("OCTOSKIM_FTLIB") != NULL;
     if (use_ftlib) return false;
@@ -417,7 +493,7 @@ static bool queue_decode(struct ftx_band *b, struct ftx_mode *m, const float *au
         return false;
     }
     memcpy(j->audio, audio, n * sizeof(float));
-    j->b = b, j->m = m, j->n = n, j->slot = slot;
+    j->b = b, j->m = m, j->n = n, j->slot = slot, j->o = *o, j->low = low;
     pthread_mutex_lock(&q_lock);
     if (!q_started) {
         pthread_t t;
@@ -441,9 +517,17 @@ static bool queue_decode(struct ftx_band *b, struct ftx_mode *m, const float *au
         free(o->audio);
         free(o);
     }
-    if (q_tail) q_tail->next = j;
-    else q_head = j;
-    q_tail = j;
+    if (!low) { // ahead of the low-priority windows already waiting
+        struct dec_job **pp = &q_head;
+        while (*pp && !(*pp)->low) pp = &(*pp)->next;
+        j->next = *pp;
+        *pp = j;
+        if (!j->next) q_tail = j;
+    } else {
+        if (q_tail) q_tail->next = j;
+        else q_head = j;
+        q_tail = j;
+    }
     q_len++;
     pthread_cond_signal(&q_cond);
     pthread_mutex_unlock(&q_lock);
@@ -483,10 +567,10 @@ void ftx_queue_drain(void) {}
 
 /// IQ slot spectrum (in b->spec, length Lfft) -> 12 kHz audio of the 6 kHz above dial_mhz -> decode.
 static void slot_to_audio(struct ftx_band *b, struct ftx_mode *m, size_t Lfft, double secs, fftwf_plan inv,
-                          int64_t slot) {
+                          int64_t slot, const struct dopt *o, bool low) {
     const size_t M = (size_t) lrint(AUDIO_RATE * secs); // audio samples
     const double bin_hz = (double) b->rate / (double) Lfft;
-    const long k0 = lrint((m->dial_mhz - b->centre_mhz) * 1e6 / bin_hz); // IQ bin of the dial frequency
+    const long k0 = lrint((o->dial - b->centre_mhz) * 1e6 / bin_hz); // IQ bin of the dial frequency
     const float scale = 1.0f / (float) Lfft;
     for (size_t k = 0; k <= M / 2; ++k) {
         long src = k0 + (long) k;
@@ -502,9 +586,158 @@ static void slot_to_audio(struct ftx_band *b, struct ftx_mode *m, size_t Lfft, d
     b->aspec[M / 2][1] = 0;
     fftwf_execute_dft_c2r(inv, b->aspec, b->audio);
 #ifdef HAVE_WSJTX_FTX
-    if (queue_decode(b, m, b->audio, M, slot)) return;
+    if (queue_decode(b, m, b->audio, M, slot, o, low)) return;
+#else
+    (void) low;
 #endif
-    decode_audio(b, m, b->audio, M, slot);
+    decode_audio(b, m, b->audio, M, slot, o);
+}
+
+
+// ---------- windows off the usual frequencies (0.41.0) ----------
+
+static pthread_mutex_t extra_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { double mhz; int mode; } extra[MAX_EXTRA];
+static int nextra_cfg;
+
+static void parse_extra(const char *list) {
+    int n = 0;
+    char buf[256];
+    snprintf(buf, sizeof(buf), "%s", list ? list : "");
+    for (char *save = NULL, *t = strtok_r(buf, ", ;", &save); t; t = strtok_r(NULL, ", ;", &save)) {
+        char *end;
+        const double mhz = strtod(t, &end);
+        int mode = 8;
+        if (*end == '/') {
+            const char *m = end + 1;
+            if (!strcasecmp(m, "4") || !strcasecmp(m, "FT4")) mode = 4;
+            else if (strcasecmp(m, "8") && strcasecmp(m, "FT8")) continue;
+        } else if (*end) continue;
+        if (mhz < 1.0 || mhz > 60.0 || n >= MAX_EXTRA) continue;
+        extra[n].mhz = mhz, extra[n].mode = mode;
+        n++;
+    }
+    nextra_cfg = n;
+}
+
+void ftx_extra_config(const char *list) {
+    pthread_mutex_lock(&extra_lock);
+    parse_extra(list);
+    pthread_mutex_unlock(&extra_lock);
+}
+
+static bool window_fits(double dial, double centre_mhz, int rate) {
+    const double half = rate * 0.45 / 1e6;
+    return dial > centre_mhz - half && dial + 0.0032 < centre_mhz + half;
+}
+
+bool ftx_extra_covered(double centre_mhz, int rate) {
+    bool any = false;
+    pthread_mutex_lock(&extra_lock);
+    for (int i = 0; i < nextra_cfg; ++i) any |= window_fits(extra[i].mhz, centre_mhz, rate);
+    pthread_mutex_unlock(&extra_lock);
+    return any;
+}
+
+static int cmp_float(const void *a, const void *b) {
+    const float x = *(const float *) a, y = *(const float *) b;
+    return x < y ? -1 : x > y;
+}
+
+/// True if mhz sits in (or just around) a window that is decoded anyway: the usual FT8/FT4 ones, the typed extras.
+static bool in_known_window(const struct ftx_band *b, double mhz) {
+    for (int k = 0; k < 2; ++k) {
+        const double d = b->mode[k].dial_mhz;
+        if (d > 0 && mhz > d - 0.00005 && mhz < d + 0.00305) return true;
+    }
+    for (int i = 0; i < b->nextra; ++i) {
+        const double d = b->xm[NWIDE + i].dial_mhz;
+        if (mhz > d + 0.00015 && mhz < d + 0.00295) return true;
+    }
+    return false;
+}
+
+/// From the FT8 cycle's spectrum (b->spec, rate * 15 bins): signals shaped like FT8 (about 50 Hz of fairly even
+/// tones, unlike a CW carrier or an RTTY pair) away from the windows decoded anyway, grouped into 3 kHz windows; the
+/// NWIDE busiest go into xm[0..nwide). Returns how many.
+static int pick_wide(struct ftx_band *b) {
+    const size_t Lfft = 2 * b->L;
+    const double bin_hz = (double) b->rate / (double) Lfft;
+    const int per = (int) lrint(CELL_HZ / bin_hz);
+    const double lo_hz = (b->lo_mhz - b->centre_mhz) * 1e6;
+    for (size_t c = 0; c < b->ncell; ++c) {
+        const long k0 = lrint((lo_hz + c * CELL_HZ) / bin_hz);
+        double p = 0;
+        for (int i = 0; i < per; ++i) {
+            long k = k0 + i;
+            if (k < 0) k += (long) Lfft;
+            if (k < 0 || k >= (long) Lfft) continue;
+            p += (double) b->spec[k][0] * b->spec[k][0] + (double) b->spec[k][1] * b->spec[k][1];
+        }
+        b->cell[c] = (float) p;
+    }
+    memcpy(b->cell_sorted, b->cell, b->ncell * sizeof(float));
+    qsort(b->cell_sorted, b->ncell, sizeof(float), cmp_float);
+    const float nf = b->cell_sorted[b->ncell / 2]; // noise floor
+    if (!(nf > 0)) return 0;
+    // signals: 8 cells (50 Hz) with at least 5 above 1.4 times the noise floor, fairly even (none holding 45% of the
+    // span's excess, nor 3 times the middle cell), and quiet just outside (a CW carrier's keying sidebands or an RTTY pair have their peak next to them)
+    enum { MAXSIG = 400 };
+    double sig_mhz[MAXSIG];
+    float sig_w[MAXSIG];
+    int nsig = 0;
+    for (size_t c = 3; c + 11 <= b->ncell && nsig < MAXSIG;) {
+        int hot = 0;
+        float sum = 0, mx = 0;
+        for (int i = 0; i < 8; ++i) {
+            const float e = b->cell[c + i] - nf;
+            if (b->cell[c + i] > 1.4f * nf) hot++; // 4 sigma: a cell sums 94 FFT bins
+            if (e > 0) sum += e, mx = e > mx ? e : mx;
+        }
+        float out = 0; // the strongest of the two cells each side, one cell away from the span
+        const size_t side[4] = {c - 3, c - 2, c + 9, c + 10};
+        for (int i = 0; i < 4; ++i) out = fmaxf(out, b->cell[side[i]] - nf);
+        float ex[8]; // FT8 uses its 8 tones about equally: the strongest well under 3 times the middle one
+        for (int i = 0; i < 8; ++i) ex[i] = b->cell[c + i] - nf;
+        qsort(ex, 8, sizeof(float), cmp_float);
+        const float mid = 0.5f * (ex[3] + ex[4]);
+        if (hot >= 5 && mx < 0.45f * sum && out < fmaxf(0.35f * sum / 8, 0.3f * nf) && mid > 0 && mx < 3.0f * mid) {
+            const double mhz = b->lo_mhz + (c + 4) * CELL_HZ / 1e6;
+            if (!in_known_window(b, mhz)) sig_mhz[nsig] = mhz, sig_w[nsig++] = sum / nf;
+            c += 8;
+        } else c++;
+    }
+    // group into windows: each starts 300 Hz below its first signal and reaches the signals up to 2.9 kHz above
+    struct { double dial; float w; } win[64];
+    int nwin = 0;
+    for (int i = 0; i < nsig && nwin < 64;) {
+        double dial = sig_mhz[i] - 0.0003;
+        if (dial < b->lo_mhz) dial = b->lo_mhz;
+        if (dial + 0.0032 > b->hi_mhz) dial = b->hi_mhz - 0.0032;
+        dial = floor(dial * 1e5 + 0.5) / 1e5; // 10 Hz steps
+        float w = 0;
+        int j = i;
+        while (j < nsig && sig_mhz[j] < dial + 0.0029) w += sig_w[j++];
+        if (j == i) { i++; continue; }
+        win[nwin].dial = dial, win[nwin++].w = w;
+        i = j;
+    }
+    int n = 0;
+    while (n < NWIDE && nwin > 0) {
+        int best = 0;
+        for (int i = 1; i < nwin; ++i)
+            if (win[i].w > win[best].w) best = i;
+        b->xm[n++].dial_mhz = win[best].dial;
+        win[best] = win[--nwin];
+    }
+    if (getenv("FTX_DEBUG")) {
+        fprintf(stderr, "[ft8 %sm] off the usual frequency: %d signals (", b->band, nsig);
+        for (int i = 0; i < nsig && i < 12; ++i) fprintf(stderr, "%s%.5f", i ? " " : "", sig_mhz[i]);
+        fprintf(stderr, "), %d windows", n);
+        for (int i = 0; i < n; ++i) fprintf(stderr, " %.4f", b->xm[i].dial_mhz);
+        fprintf(stderr, "\n");
+    }
+    return n;
 }
 
 static void *band_main(void *arg) {
@@ -539,13 +772,45 @@ static void *band_main(void *arg) {
             b->slot[b->L + i][0] = b->ring[2 * p];
             b->slot[b->L + i][1] = b->ring[2 * p + 1];
         }
-        if (b->mode[1].on) {
-            fftwf_execute_dft(b->fwd4, b->slot + b->L, b->spec);
-            slot_to_audio(b, &b->mode[1], b->L, T4, b->inv4, (int64_t) floor(cs));
+        const int full = 3; // the Settings depth (decoder_fst4.c caps it); found windows at most Normal
+        bool x4 = false, x8 = false;
+        for (int i = 0; i < b->nextra; ++i) {
+            if (b->xm[NWIDE + i].proto == FTX_PROTOCOL_FT4) x4 = true;
+            else x8 = true;
         }
-        if (b->mode[0].on && ft8_end) {
+        if (b->mode[1].on || x4) {
+            fftwf_execute_dft(b->fwd4, b->slot + b->L, b->spec);
+            const int64_t sl = (int64_t) floor(cs);
+            if (b->mode[1].on) {
+                const struct dopt o = {b->mode[1].dial_mhz, false, 3, true};
+                slot_to_audio(b, &b->mode[1], b->L, T4, b->inv4, sl, &o, false);
+            }
+            for (int i = 0; i < b->nextra; ++i) {
+                struct ftx_mode *m = &b->xm[NWIDE + i];
+                const struct dopt o = {m->dial_mhz, true, full, true};
+                if (m->proto == FTX_PROTOCOL_FT4) slot_to_audio(b, m, b->L, T4, b->inv4, sl, &o, false);
+            }
+        }
+        if ((b->mode[0].on || b->wide || x8) && ft8_end) {
             fftwf_execute_dft(b->fwd8, b->slot, b->spec);
-            slot_to_audio(b, &b->mode[0], 2 * b->L, 15.0, b->inv8, (int64_t) llround(cs - T4));
+            const int64_t sl = (int64_t) llround(cs - T4);
+            if (b->mode[0].on) {
+                const struct dopt o = {b->mode[0].dial_mhz, false, 3, true};
+                slot_to_audio(b, &b->mode[0], 2 * b->L, 15.0, b->inv8, sl, &o, false);
+            }
+            for (int i = 0; i < b->nextra; ++i) {
+                struct ftx_mode *m = &b->xm[NWIDE + i];
+                const struct dopt o = {m->dial_mhz, true, full, true};
+                if (m->proto == FTX_PROTOCOL_FT8) slot_to_audio(b, m, 2 * b->L, 15.0, b->inv8, sl, &o, false);
+            }
+            if (b->wide) {
+                // slot_to_audio leaves b->spec as it was: the windows all come from this one spectrum
+                b->nwide = pick_wide(b);
+                for (int i = 0; i < b->nwide; ++i) {
+                    const struct dopt o = {b->xm[i].dial_mhz, true, full < 2 ? full : 2, false}; // Normal, no AP
+                    slot_to_audio(b, &b->xm[i], 2 * b->L, 15.0, b->inv8, sl, &o, true);
+                }
+            }
         }
     }
     return NULL;
@@ -557,6 +822,11 @@ struct ftx_band *ftx_band_start(const char *band, double centre_mhz, int rate, f
 
 struct ftx_band *ftx_band_start_skip(const char *band, double centre_mhz, int rate, ftx_decode_cb cb, void *user,
                                      bool skip8, bool skip4) {
+    return ftx_band_start_ex(band, centre_mhz, rate, cb, user, skip8, skip4, false);
+}
+
+struct ftx_band *ftx_band_start_ex(const char *band, double centre_mhz, int rate, ftx_decode_cb cb, void *user,
+                                   bool skip8, bool skip4, bool wide) {
     int bi = -1;
     for (size_t i = 0; i < sizeof(dials) / sizeof(dials[0]); ++i)
         if (strcmp(dials[i].band, band) == 0) bi = (int) i;
@@ -567,7 +837,19 @@ struct ftx_band *ftx_band_start_skip(const char *band, double centre_mhz, int ra
     const double d8 = dials[bi].ft8, d4 = dials[bi].ft4;
     const bool on8 = !skip8 && d8 > 0 && d8 > centre_mhz - half && d8 + 0.0032 < centre_mhz + half;
     const bool on4 = !skip4 && d4 > 0 && d4 > centre_mhz - half && d4 + 0.0032 < centre_mhz + half;
-    if (!on8 && !on4) return NULL;
+    // typed extras in this stream (not the usual dials themselves)
+    double xd[MAX_EXTRA];
+    int xmode[MAX_EXTRA], nx = 0;
+    pthread_mutex_lock(&extra_lock);
+    for (int i = 0; i < nextra_cfg; ++i) {
+        const double f = extra[i].mhz;
+        if (!window_fits(f, centre_mhz, rate)) continue;
+        if (fabs(f - (extra[i].mode == 4 ? d4 : d8)) < 0.0002) continue;
+        xd[nx] = f, xmode[nx++] = extra[i].mode;
+    }
+    pthread_mutex_unlock(&extra_lock);
+    if (wide && rate * 0.9 < 6400) wide = false; // no room beside the usual window
+    if (!on8 && !on4 && !wide && !nx) return NULL;
 
     struct ftx_band *b = calloc(1, sizeof(*b));
     if (!b) return NULL;
@@ -583,6 +865,14 @@ struct ftx_band *ftx_band_start_skip(const char *band, double centre_mhz, int ra
     b->spec = fftwf_alloc_complex(2 * b->L);
     b->audio = fftwf_alloc_real(AUDIO_RATE * 15 + 16);
     b->aspec = fftwf_alloc_complex(AUDIO_RATE * 15 / 2 + 16);
+    b->wide = wide;
+    b->lo_mhz = centre_mhz - half, b->hi_mhz = centre_mhz + half;
+    if (wide) {
+        b->ncell = (size_t) ((b->hi_mhz - b->lo_mhz) * 1e6 / CELL_HZ);
+        b->cell = malloc(b->ncell * sizeof(float));
+        b->cell_sorted = malloc(b->ncell * sizeof(float));
+        if (!b->cell || !b->cell_sorted) goto fail;
+    }
     if (!b->ring || !b->slot || !b->spec || !b->audio || !b->aspec) goto fail;
     memset(b->slot, 0, 2 * b->L * sizeof(fftwf_complex));
     pthread_mutex_lock(&plan_lock);
@@ -606,17 +896,39 @@ struct ftx_band *ftx_band_start_skip(const char *band, double centre_mhz, int ra
                                      .freq_osr = 2, .protocol = m->proto};
         monitor_init(&m->mon, &mc);
     }
+    // the usual dials stay known (even when a slice decodes them) so the windows off them leave them out
+    b->mode[0].dial_mhz = d8, b->mode[1].dial_mhz = d4;
+    for (int i = 0; i < NWIDE + nx; ++i) {
+        struct ftx_mode *m = &b->xm[i];
+        const bool is4 = i >= NWIDE && xmode[i - NWIDE] == 4;
+        m->on = true;
+        m->proto = is4 ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8;
+        m->name = is4 ? "FT4" : "FT8";
+        m->dial_mhz = i >= NWIDE ? xd[i - NWIDE] : 0;
+        const monitor_config_t mc = {.f_min = 100, .f_max = 3100, .sample_rate = AUDIO_RATE, .time_osr = 2,
+                                     .freq_osr = 2, .protocol = m->proto};
+        monitor_init(&m->mon, &mc);
+    }
+    b->nextra = nx;
     int o = 0;
     for (int k = 0; k < 2; ++k)
         if (b->mode[k].on)
             o += snprintf(b->desc + o, sizeof(b->desc) - (size_t) o, "%s%s %.4f", o ? ", " : "", b->mode[k].name,
                           b->mode[k].dial_mhz);
+    for (int i = 0; i < nx && o < (int) sizeof(b->desc) - 1; ++i)
+        o += snprintf(b->desc + o, sizeof(b->desc) - (size_t) o, "%s%s %.4f", o ? ", " : "", b->xm[NWIDE + i].name,
+                      xd[i]);
+    if (wide && o < (int) sizeof(b->desc) - 1)
+        o += snprintf(b->desc + o, sizeof(b->desc) - (size_t) o, "%sFT8 anywhere in %.3f-%.3f", o ? ", " : "",
+                      b->lo_mhz, b->hi_mhz);
     atomic_store(&b->run, true);
     if (pthread_create(&b->thr, NULL, band_main, b) != 0) goto fail;
     return b;
 fail:
     fprintf(stderr, "[ft8 %sm] could not start (out of memory?)\n", band);
     free(b->ring);
+    free(b->cell);
+    free(b->cell_sorted);
     free(b);
     return NULL;
 }
@@ -640,6 +952,10 @@ void ftx_band_stop(struct ftx_band *b) {
     pthread_mutex_unlock(&plan_lock);
     for (int k = 0; k < 2; ++k)
         if (b->mode[k].on) monitor_free(&b->mode[k].mon);
+    for (int i = 0; i < NWIDE + b->nextra; ++i)
+        if (b->xm[i].on) monitor_free(&b->xm[i].mon);
+    free(b->cell);
+    free(b->cell_sorted);
     fftwf_free(b->slot);
     fftwf_free(b->spec);
     fftwf_free(b->audio);
@@ -683,11 +999,12 @@ int ftx_audio_decode(struct ftx_band *b, const float *audio, size_t n, int64_t s
     if (!b) return 0;
     struct ftx_mode *m = b->mode[0].on ? &b->mode[0] : &b->mode[1];
     m->dial_mhz = dial_mhz;
-    if (m->proto == FTX_PROTOCOL_FT8) return decode_audio(b, m, audio, n, slot);
+    const struct dopt o = {dial_mhz, false, 3, true};
+    if (m->proto == FTX_PROTOCOL_FT8) return decode_audio(b, m, audio, n, slot, &o);
     // FT4: two 7.5 s slots in each 15 s capture
     const size_t half = AUDIO_RATE * 15 / 2;
-    int k = decode_audio(b, m, audio, n < half ? n : half, slot);
-    if (n > half) k += decode_audio(b, m, audio + half, n - half, slot + 7);
+    int k = decode_audio(b, m, audio, n < half ? n : half, slot, &o);
+    if (n > half) k += decode_audio(b, m, audio + half, n - half, slot + 7, &o);
     return k;
 }
 

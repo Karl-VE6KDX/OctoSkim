@@ -130,6 +130,11 @@ static int collect(int nres, struct wsjtx_ftx_result *out, int max) {
 }
 
 int wsjtx_ft8_decode(const float *audio, size_t n, int ctx, int64_t slot, struct wsjtx_ftx_result *out, int max) {
+    return wsjtx_ft8_decode_ex(audio, n, ctx, slot, out, max, 3, true);
+}
+
+int wsjtx_ft8_decode_ex(const float *audio, size_t n, int ctx, int64_t slot, struct wsjtx_ftx_result *out, int max,
+                        int max_depth, bool ap) {
     enum { NPTS = 180000 };
     if (!audio || !n) return 0;
     short *s = malloc(NPTS * sizeof(short));
@@ -144,10 +149,11 @@ int wsjtx_ft8_decode(const float *audio, size_t n, int ctx, int64_t slot, struct
 #endif
     const int nutc = tm.tm_hour * 10000 + tm.tm_min * 100 + tm.tm_sec;
     pthread_mutex_lock(&lk);
-    const int depth = depth_for(wall_now() - (double) (slot + 15), 15.0);
+    int depth = depth_for(wall_now() - (double) (slot + 15), 15.0);
     if (depth < atomic_load(&ftx_depth) && getenv("FTX_DEBUG"))
         fprintf(stderr, "[ft8] decoder busy: depth %d for slot %lld\n", depth, (long long) slot);
-    const int nres = fs_ft8_decode(s, ctx, nutc, 200, 3000, 1500, depth, call[0] ? 1 : 0, call, "");
+    if (depth > max_depth) depth = max_depth;
+    const int nres = fs_ft8_decode(s, ctx, nutc, 200, 3000, 1500, depth, ap && call[0] ? 1 : 0, call, "");
     const int m = collect(nres, out, max);
     pthread_mutex_unlock(&lk);
     free(s);
@@ -155,6 +161,11 @@ int wsjtx_ft8_decode(const float *audio, size_t n, int ctx, int64_t slot, struct
 }
 
 int wsjtx_ft4_decode(const float *audio, size_t n, int64_t slot, struct wsjtx_ftx_result *out, int max) {
+    return wsjtx_ft4_decode_ex(audio, n, slot, out, max, 3, true);
+}
+
+int wsjtx_ft4_decode_ex(const float *audio, size_t n, int64_t slot, struct wsjtx_ftx_result *out, int max,
+                        int max_depth, bool ap) {
     enum { NPTS = 72576 };
     if (!audio || !n) return 0;
     short *s = malloc(NPTS * sizeof(short));
@@ -162,8 +173,9 @@ int wsjtx_ft4_decode(const float *audio, size_t n, int64_t slot, struct wsjtx_ft
     // the level from the whole 7.5 s, then the first 6.048 s (what WSJT-X decodes)
     to_short(audio, n, s, NPTS);
     pthread_mutex_lock(&lk);
-    const int depth = depth_for(wall_now() - ((double) slot + 7.5), 7.5);
-    const int nres = fs_ft4_decode(s, 200, 3000, 1500, depth, call[0] ? 1 : 0, call, "");
+    int depth = depth_for(wall_now() - ((double) slot + 7.5), 7.5);
+    if (depth > max_depth) depth = max_depth;
+    const int nres = fs_ft4_decode(s, 200, 3000, 1500, depth, ap && call[0] ? 1 : 0, call, "");
     const int m = collect(nres, out, max);
     pthread_mutex_unlock(&lk);
     free(s);

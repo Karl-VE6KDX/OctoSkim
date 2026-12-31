@@ -1055,8 +1055,11 @@ void cw_start_streams(void) {
                 if (g.ch[k].ftx_mode == 8) skip8 = true;
                 else skip4 = true;
             }
-            if (!skip8 || !skip4) {
-                struct ftx_band *f = ftx_band_start_skip(s->band, s->centre_mhz, s->rate_set, on_ftx_decode, NULL, skip8, skip4);
+            // 0.41.0: FT8 anywhere in the stream, and typed extra frequencies
+            const bool wide = g.run_cfg.ftx_wide;
+            ftx_extra_config(g.run_cfg.ftx_extra);
+            if (!skip8 || !skip4 || wide || ftx_extra_covered(s->centre_mhz, s->rate_set)) {
+                struct ftx_band *f = ftx_band_start_ex(s->band, s->centre_mhz, s->rate_set, on_ftx_decode, NULL, skip8, skip4, wide);
                 if (f) {
                     atomic_store(&s->ftx, f);
                     fprintf(stderr, "[ft8 %sm] decoding %s MHz from the IQ stream\n", s->band, ftx_band_describe(f));

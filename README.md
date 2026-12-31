@@ -24,7 +24,7 @@ them all in one process. No SmartSDR, DAX driver or WSJT-X instances are needed 
 | **WSPR** | a slice per band, or a DAX IQ stream for busy bands | WSPR page, panadapter spots, WSPRnet |
 | **FST4W** (120/300/900/1800 s) | the 630 m / 2200 m WSPR slice | WSPR page, panadapter, WSPRnet |
 | **FST4** (60/120/300 s) | the 630 m / 2200 m WSPR slice | FT8/FT4 page, panadapter, PSKReporter |
-| **FT8, FT4** | a slice per band, or an IQ stream | FT8/FT4 page, panadapter, PSKReporter |
+| **FT8, FT4** | a slice per band, or an IQ stream; optionally anywhere in the IQ streams (DXpeditions off the usual frequency) | FT8/FT4 page, panadapter, PSKReporter |
 | **CW** | DAX IQ streams up to 192 kHz wide | CW page, panadapter, PSKReporter, CW-Skimmer-style telnet port |
 | **RTTY** (45 baud, 170 Hz) | the same IQ streams as CW, widened to reach the RTTY sub-band | RTTY page, panadapter, PSKReporter, telnet port |
 | **APRS 2 m** (AFSK 1200) | one FM slice on 144.390 MHz (or your region's), on the 6700's XVTR port | APRS page map and lists, receive-only iGate to APRS-IS (aprs.fi) |
@@ -38,7 +38,7 @@ Automatic tests decode real recordings on every build and check them against WSJ
 
 Also: a live **Console** with waterfalls drawn from OctoSkim's own audio, a **Spots** page with DX cluster/RBN feeds
 and DXCC "needed" colours from your N1MM or LoTW log, a **Schedule** that switches band plans by time or by
-sunrise/sunset, an **APRS** page (2 m and HF APRS on one map, stations and packets, optional receive-only iGate), optional **Antenna Genius** control (picks antennas for the bands it skims, never touches TX), WSJT-X-style UDP output, a status page with the radio's health, and a web page that works on a PC,
+sunrise/sunset (with **hopping slices** that move to the next band when one goes quiet), an **APRS** page (2 m and HF APRS on one map, stations and packets, optional receive-only iGate), optional **Antenna Genius** control (picks antennas for the bands it skims, never touches TX), WSJT-X-style UDP output, a status page with the radio's health, and a web page that works on a PC,
 iPad or iPhone, with times in UTC or local. The built-in **Help** page (also `HELP.html` in the Windows zip) explains every setting.
 
 ## Radios

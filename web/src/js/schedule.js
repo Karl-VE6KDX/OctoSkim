@@ -10,11 +10,15 @@ const PLAN_NAME_RE = /^[A-Za-z0-9 _.'\/-]{1,23}$/;
 function planParse(text) {
   const t = text.split("|"), [name, f, a, cw, iq] = t;
   const p = { name, freqs: (f || "").split(",").filter(Boolean).map(Number), ants: (a || "").split(",").filter(Boolean), cw_bands: cw || "", iq_rate: +iq || 96000 };
-  if (t.length > 6) { p.lf630 = t[5]; p.lf2200 = t[6]; } // its own 630 m / 2200 m modes (0.28.1); older plans follow Settings
+  if (t.length > 6 && t[5] !== "-") { p.lf630 = t[5]; p.lf2200 = t[6]; } // its own 630 m / 2200 m modes (0.28.1); older plans follow Settings
+  p.hop = hopParse(t[7] || "");
   return p;
 }
-const planText = p => [p.name, p.freqs.map(f => f.toFixed(6)).join(","), p.ants.join(","), p.cw_bands, p.iq_rate]
-  .concat(p.lf630 !== undefined ? [p.lf630, p.lf2200 || ""] : []).join("|");
+// Hopping slices (0.41.0): "ANT1:6:1:14.095600,10.138700;..." = antenna : move on after (min) : stay while busy : bands.
+const hopParse = t => t.split(";").filter(Boolean).map(h => { const [ant, mv, st, fs] = h.split(":"); return { ant: ant || "", move: +mv || 0, stay: st === "1", freqs: (fs || "").split(",").filter(Boolean).map(Number) }; }).filter(h => h.freqs.length >= 2);
+const hopText = hs => (hs || []).filter(h => h.freqs.length >= 2).map(h => `${h.ant || ""}:${h.move || 0}:${h.stay ? 1 : 0}:${h.freqs.map(f => f.toFixed(6)).join(",")}`).join(";");
+const planText = p => { const h = hopText(p.hop); return [p.name, p.freqs.map(f => f.toFixed(6)).join(","), p.ants.join(","), p.cw_bands, p.iq_rate]
+  .concat(p.lf630 !== undefined ? [p.lf630, p.lf2200 || ""] : h ? ["-", "-"] : []).concat(h ? [h] : []).join("|"); };
 /// A plan's 630 m / 2200 m modes: its own, or Settings' for plans saved before 0.28.1.
 const planLf = (p, n) => lfParse(p[LF_KEYS[n]] !== undefined ? p[LF_KEYS[n]] : cfg && cfg[LF_KEYS[n]]);
 const cwOf = p => [...new Set((p.cw_bands || "").split(",").map(x => x.trim().split("/")[0].replace(/m$/i, "")).filter(x => CW_BANDS.includes(x)))]; // "20/ANT2" names the band's antenna (0.37.0)
@@ -31,6 +35,7 @@ function planGroups(p) {
   }
   const g = MODES.concat(["FST4W", "FST4"]).filter(m => by[m]).map(m => [m, by[m]]);
   if (cwOf(p).length) g.push(["CW", cwOf(p)]);
+  for (const h of p.hop || []) g.push([`Hop ${modeOfFreq(h.freqs[0])}`, h.freqs.map(f => bandOf(f).replace(/m$/, ""))]);
   return g;
 }
 const planSummary = p => planGroups(p).map(([m, b]) => `${m} ${b.join(", ")}`).join(" · ");
@@ -90,6 +95,8 @@ function renderSchedTop() {
       : inSwap ? `Running ${ss[0]}: Set ${sc.set + 1}${sc.swap_next ? `, Set ${2 - sc.set} at ${hmLocal(sc.swap_next)}` : ""}` : `Running ${sc.plan || sc.due || "?"}`;
     sub = sc.next && sc.next !== sc.due ? `Next: ${sc.next} at ${hmLocal(sc.next_t)} your time (${hmUtc(sc.next_t)} UTC${/^sun/.test(sc.next_when || "") ? ", " + (/[+-]/.test(sc.next_when) ? sc.next_when.replace(/([+-])/, " $1") + " min" : sc.next_when) : ""}).` : "No other change due.";
   }
+  const hops = ((state && state.run === "running" && state.hop) || []).filter(h => cfg && h.plan === cfg.sched_plan);
+  if (hops.length) sub += (sub ? " · " : "") + "Hopping: " + hops.map(h => `${h.mode} ${h.band} m`).join(", ");
   $("schedStatus").textContent = st; $("schedSub").textContent = sub;
 }
 
@@ -225,6 +232,7 @@ function rxPlan(p) {
     if (!q) { if (iq.length >= IQ_MAX) { slices.push({ f, ant, b }); return; } q = { band: b, ant, cw: false, modes: [], set: true }; iq.push(q); }
     q.modes.push(modeOfFreq(f)); if (q.cw && !q.set) q.ant = ant; q.set = true; taken.push(b);
   });
+  for (const h of p.hop || []) slices.push({ f: h.freqs[0], ant: h.ant || defAnt(), b: null, hop: true }); // one slice each, whatever its band
   const shared = iq.filter(q => q.cw && !q.modes.length && slices.some(s => s.b === q.band && s.ant === q.ant)).length;
   return { iq, slices, pans: slices.length + iq.length - shared, ants: [...new Set([...slices.map(s => s.ant), ...iq.map(q => q.ant)])] };
 }
@@ -475,6 +483,7 @@ function renderSlotEd() {
       <div class="mxtools">${sum}<span class="spacer" style="flex:1"></span><label class="sub">IQ width ${iqSel}</label><button type="button" class="small" id="slCopy" title="Fill this set with the bands OctoSkim runs now"${dis}>Copy what's running</button>${e.swap ? `<button type="button" class="small" id="slDup"${dis}>Copy Set ${2 - selSet} into Set ${selSet + 1}</button>` : ""}<button type="button" class="small" id="slClear"${dis}>Clear set</button><button type="button" class="qhelp" id="slLeg" title="What the colours and tags mean" aria-expanded="false">?</button></div>
       ${swWarn ? `<div class="sub" style="color:var(--warn);margin-top:6px">${esc(swWarn)}</div>` : ""}
       ${antWarn.length ? `<div class="sub antwarn" id="slAntWarn">${antWarn.map(w => `<div>${esc(w)}</div>`).join("")}</div>` : ""}
+      ${hopHtml(P[selSet], dis)}
       <div class="mxlegend hidden" id="slLegend"><span><span class="bar2"><i class="h1"></i><i class="h2"></i></span><b>STAYS</b> in both sets, on air the whole time</span><span><span class="bar2"><i class="h1"></i><i></i></span><b>SET 1 ONLY</b></span><span><span class="bar2"><i></i><i class="h2"></i></span><b>SET 2 ONLY</b></span><span><b>SIDE BY SIDE</b>: one band on two antennas (WSPRnet gets the better copy)</span><span><b>MOVES ANT</b>: the band changes antenna at each swap</span><span><span class="mxiq">IQ</span> the band comes from one IQ stream (its modes and CW together) instead of a slice per mode</span><span>Hover the summary for details. ${esc(scuNote)}</span></div>
     </div>`;
   const ed = $("slotEd");
@@ -502,6 +511,70 @@ function renderSlotEd() {
   if ($("slDup")) $("slDup").addEventListener("click", () => editSet(() => setModel(P[1 - selSet]), true));
   $("slClear").addEventListener("click", () => editSet(M => { M.bands = {}; M.extra = []; return M; }, true));
   $("slIq").addEventListener("change", () => editSet(M => { M.iq_rate = +$("slIq").value; return M; }));
+  hopBind(ed);
+}
+
+// ---------- hopping slices (0.41.0, GitHub issue #7) ----------
+const HOP_BANDS = MX_BANDS.filter(b => !isLf(b));
+const HOP_MOVES = [0, 2, 4, 6, 8, 10, 15, 20, 30, 60];
+const hopFreq = (b, mode) => { const r = bandRow(b), k = MODES.indexOf(mode) + 1; return r && r[k] ? r[k] : 0; };
+const sameF = (a, b) => Math.abs(a - b) < 0.0002;
+function hopLive(planName, i) {
+  const h = ((state && state.hop) || []).filter(x => x.plan === planName)[i];
+  if (!h || !(state && state.run === "running") || !cfg || cfg.sched_plan !== planName) return "";
+  const busy = h.busy < 0 ? "listening" : `${h.busy} decode${h.busy === 1 ? "" : "s"} in its last ${h.mode === "WSPR" ? "slot" : "minute"}`;
+  return `<span class="hoplive">Now on <b>${esc(h.band)} m</b> (${h.i + 1} of ${h.n}) since ${hmLocal(h.since)}, ${busy}</span>`;
+}
+function hopHtml(p, dis) {
+  if (!p || typeof modOn === "function" && !modOn("sched")) return "";
+  const ants = antList().filter(a => a !== "XVTR");
+  const rows = (p.hop || []).map((h, i) => {
+    const mode = modeOfFreq(h.freqs[0] || 0);
+    const chips = HOP_BANDS.filter(b => hopFreq(b, mode)).map(b => { const f = hopFreq(b, mode), on = h.freqs.some(x => sameF(x, f));
+      return `<button type="button" class="mmode hb${on ? " on" : ""}" data-h="${i}" data-f="${f}" title="${mode} on ${b} m"${dis}>${b}</button>`; }).join("");
+    return `<div class="hoprow">
+      <b>Slice ${i + 1}</b>
+      <select class="hmode" data-h="${i}" title="One mode per hopping slice"${dis}>${MODES.map(m => `<option${m === mode ? " selected" : ""}>${m}</option>`).join("")}</select>
+      <span class="hbands">${chips}</span>
+      <select class="hant" data-h="${i}" title="Antenna"${dis}>${ants.map(a => `<option${a === (h.ant || defAnt()) ? " selected" : ""}>${esc(a)}</option>`).join("")}</select>
+      <label class="sub" title="Leave a band after this long even when it's busy">Move on <select class="hmove" data-h="${i}"${dis}>${HOP_MOVES.map(m => `<option value="${m}"${m === (h.move || 0) ? " selected" : ""}>${m ? "after " + m + " min" : "only when quiet"}</option>`).join("")}</select></label>
+      <label class="chk${h.move ? "" : " hidden"}" title="While the band has 3 or more decodes a minute, stay and ignore the move-on time"><input type="checkbox" class="hstay" data-h="${i}"${h.stay ? " checked" : ""}${dis}> Stay while busy</label>
+      <button type="button" class="small hdel" data-h="${i}" title="Remove this hopping slice"${dis}>Remove</button>
+      ${h.freqs.length < 2 ? `<span class="sub" style="color:var(--warn)">Pick two bands or more.</span>` : hopLive(p.name, i)}
+    </div>`;
+  }).join("");
+  return `<div class="hopbox">
+    <div class="hophead"><b>Hopping slices</b> <span class="sub">Each goes round its bands, lowest first: it moves on when a band is quiet (under 3 decodes in a minute; for WSPR, in its last slot) and stays while it's busy. Bands another receiver of this set has are skipped.</span>
+      <span class="spacer" style="flex:1"></span><button type="button" class="small" id="hopAdd"${(p.hop || []).length >= 4 ? " disabled title=\"4 hopping slices per set at most\"" : ""}${dis}>Add a hopping slice</button></div>
+    ${rows}</div>`;
+}
+/// Changes the selected set's hopping slices; refuses what the radio can't run.
+function editHop(fn) {
+  const e = sched[selSlot], name = selSet ? e.plan2 : e.plan, k = plans.findIndex(p => p.name === name);
+  if (k < 0) return;
+  const p = { ...plans[k], hop: JSON.parse(JSON.stringify(plans[k].hop || [])) };
+  fn(p.hop);
+  const ck = planCheck(p);
+  if (!ck.ok && p.hop.length > (plans[k].hop || []).length) { toast(`No room: ${ck.why}`); return; }
+  plans[k] = p;
+  renderSlotsAll(); saveSchedSoon();
+}
+function hopBind(ed) {
+  const H = el => +el.dataset.h;
+  if ($("hopAdd")) $("hopAdd").addEventListener("click", () => editHop(hs => hs.push({ ant: defAnt(), move: 0, stay: false, freqs: ["40", "30", "20"].map(b => hopFreq(b, "WSPR")) })));
+  ed.querySelectorAll(".hb").forEach(c => c.addEventListener("click", () => editHop(hs => {
+    const h = hs[H(c)], f = +c.dataset.f, i = h.freqs.findIndex(x => sameF(x, f));
+    if (i >= 0) h.freqs.splice(i, 1); else h.freqs.push(f);
+    h.freqs.sort((a, b) => a - b);
+  })));
+  ed.querySelectorAll(".hmode").forEach(c => c.addEventListener("change", () => editHop(hs => {
+    const h = hs[H(c)], bands = h.freqs.map(f => bandKeyOf(f));
+    h.freqs = bands.map(b => hopFreq(b, c.value)).filter(Boolean);
+  })));
+  ed.querySelectorAll(".hant").forEach(c => c.addEventListener("change", () => editHop(hs => { hs[H(c)].ant = c.value; })));
+  ed.querySelectorAll(".hmove").forEach(c => c.addEventListener("change", () => editHop(hs => { hs[H(c)].move = +c.value; })));
+  ed.querySelectorAll(".hstay").forEach(c => c.addEventListener("change", () => editHop(hs => { hs[H(c)].stay = c.checked; })));
+  ed.querySelectorAll(".hdel").forEach(c => c.addEventListener("click", () => editHop(hs => { hs.splice(H(c), 1); })));
 }
 
 /// Changes the set being edited through its matrix model; refuses what the radio can't run.
@@ -511,9 +584,10 @@ function editSet(fn, replace) {
   const M = setModel(plans[k]), out = fn(M) || M;
   if (replace) out.iq_rate = out.iq_rate || plans[k].iq_rate;
   const p = modelPlan(name, out);
+  p.hop = out.hop !== undefined ? out.hop : plans[k].hop || [];
   const ck = planCheck(p);
   if (!ck.ok) { toast(`No room: ${ck.why}`); return; }
-  if (!p.freqs.length && !cwTokens(p).length && !replace) { toast("A set needs at least one band"); }
+  if (!p.freqs.length && !cwTokens(p).length && !p.hop.length && !replace) { toast("A set needs at least one band"); }
   plans[k] = p;
   renderSlotsAll(); saveSchedSoon();
 }
@@ -787,7 +861,7 @@ async function saveSettings(opt) {
     spot_color: $("spot_color").checked ? 1 : 0, adif_path: $("adif_path").value.trim(), lotw_path: $("lotw_path").value.trim(),
     n1mm_port: $("n1mm_on").checked ? (+$("n1mm_port").value || 12060) : 0,
     first_dax: $("first_dax").value, gain: $("gain").value, wspr_threads: +$("wspr_threads").value,
-    autostart: $("autostart").checked ? 1 : 0, manage_slices: manage ? 1 : 0, antenna: $("antenna").value, keep_slice: useMode() === "share" ? (keptLetters() || "none") : (cfg.keep_slice || "none"), multiflex: mfOn() ? 1 : 0, stop_profile: $("stop_profile").value, standalone: $("standalone").checked ? 1 : 0, narrow_filter: $("narrow_filter").checked ? 1 : 0, mute_slices: $("mute_slices").checked ? 1 : 0, slice_agc: $("slice_agc").value, dsp_off: $("dsp_off").checked ? 1 : 0, wnb: $("wnb").checked ? 1 : 0, rfgain: rfgainFromForm(), light_display: $("light_display").checked ? 1 : 0, pan_zoom_khz: +$("pan_zoom_khz").value, remote_control: $("remote_control").checked ? 1 : 0, amp_mhz: $("amp_mhz").value || "0", cw_bands: $("cw_bands").value.replace(/m/gi, "").replace(/\s+/g, ""), iq_rate: $("iq_rate").value, iq_auto: $("iq_auto").checked ? 1 : 0, scp: $("scp").checked ? 1 : 0, ftx: $("ftx").checked ? 1 : 0,
+    autostart: $("autostart").checked ? 1 : 0, manage_slices: manage ? 1 : 0, antenna: $("antenna").value, keep_slice: useMode() === "share" ? (keptLetters() || "none") : (cfg.keep_slice || "none"), multiflex: mfOn() ? 1 : 0, stop_profile: $("stop_profile").value, standalone: $("standalone").checked ? 1 : 0, narrow_filter: $("narrow_filter").checked ? 1 : 0, mute_slices: $("mute_slices").checked ? 1 : 0, slice_agc: $("slice_agc").value, dsp_off: $("dsp_off").checked ? 1 : 0, wnb: $("wnb").checked ? 1 : 0, rfgain: rfgainFromForm(), light_display: $("light_display").checked ? 1 : 0, pan_zoom_khz: +$("pan_zoom_khz").value, remote_control: $("remote_control").checked ? 1 : 0, amp_mhz: $("amp_mhz").value || "0", cw_bands: $("cw_bands").value.replace(/m/gi, "").replace(/\s+/g, ""), iq_rate: $("iq_rate").value, iq_auto: $("iq_auto").checked ? 1 : 0, scp: $("scp").checked ? 1 : 0, ftx: $("ftx").checked ? 1 : 0, ftx_wide: $("ftx_wide").checked ? 1 : 0, ftx_extra: $("ftx_extra").value.trim(),
     freqs: freqsFromForm(true).map(f => f.toFixed(6)).join(","), ants: antsFromForm(true).join(","),
     modules: modulesText(), setup_done: opt.setup || cfg.setup_done ? 1 : 0,
     lf630: lfToken("630m"), lf2200: lfToken("2200m"),

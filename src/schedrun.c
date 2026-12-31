@@ -61,6 +61,7 @@
 #include "wsprnet.h"
 
 #include "app.h"
+#include "hop.h"
 
 
 // ---------- band-plan scheduler ----------
@@ -129,10 +130,26 @@ void *sched_main(void *arg) {
             continue;
         }
         if (st.active < 0) continue;
+        // Band hopping (0.41.0): just before each 15 s boundary, the set on the air decides which of its hopping slices
+        // move; the move is put on the radio straight away, so it lands as the next FT8 cycle or WSPR slot starts.
+        bool hopped = false;
+        const struct plan *sp = &cur.plans[st.active];
+        if (sp->nhop && atomic_load(&g.running) && !strcmp(sp->name, cur.sched_plan)) {
+            const double t = now_s();
+            const int64_t b = ((int64_t) (t / 15.0) + 1) * 15;
+            if (b - t <= 2.6) {
+                const double wait = (double) b - 0.4 - now_s();
+                if (wait > 0) sleep_ms((int) (wait * 1000));
+                hopped = hop_step(sp, b);
+                now = (int64_t) time(NULL);
+            }
+        }
+        struct plan eplan;
+        hop_effective(sp, &eplan, cur.antenna); // hopping slices on their current bands, as plain slices
         // The slot's amplifier band (Amplifier module, 0.38.0): the set's slice on that band carries the band data.
         double want_amp = cur.amp_mhz;
         if (st.amp_band[0] && config_module_on(&cur, "amp")) {
-            const struct plan *ap = &cur.plans[st.active];
+            const struct plan *ap = &eplan;
             for (int i = 0; i < ap->nfreqs; ++i) {
                 const char *b = iq_band_of(ap->freqs[i]);
                 if (b && !strcmp(b, st.amp_band)) {
@@ -146,7 +163,7 @@ void *sched_main(void *arg) {
         // differently can't make it apply again and again.
         bool edited = false;
         if (!strcmp(cur.plans[st.active].name, cur.sched_plan)) {
-            const struct plan *ap = &cur.plans[st.active];
+            const struct plan *ap = &eplan;
             const struct config want = config_with_plan(&cur, ap);
             const bool amp_only = fabs(want_amp - cur.amp_mhz) > 0.000001;
             if ((!plan_differs(&cur, &want) || !memcmp(&last_edit, ap, sizeof(*ap))) && !amp_only) continue;
@@ -155,14 +172,16 @@ void *sched_main(void *arg) {
         const bool running = atomic_load(&g.want_run);
         const int other_set = st.slot_set[1 - st.set];
         const bool is_turn = st.swap_min > 0 && other_set >= 0 && !strcmp(cur.plans[other_set].name, cur.sched_plan);
-        if (running && !(now % 120 >= (is_turn || edited ? 0 : 2) && now % 120 < 40)) continue; // wait for the start of an even minute
-        if (edited) last_edit = cur.plans[st.active];
-        struct config c = config_with_plan(&cur, &cur.plans[st.active]);
+        if (running && !hopped && !(now % 120 >= (is_turn || edited ? 0 : 2) && now % 120 < 40)) continue; // wait for the start of an even minute
+        if (edited) last_edit = eplan;
+        struct config c = config_with_plan(&cur, &eplan);
         c.amp_mhz = want_amp;
         // The other band set of the same time slot (0.37.0): retune only what changes, in place.
         const int other = st.slot_set[1 - st.set];
         const bool turn = edited || (st.swap_min > 0 && other >= 0 && !strcmp(cur.plans[other].name, cur.sched_plan));
-        if (edited)
+        if (edited && hopped)
+            fprintf(stderr, "[sched] band set \"%s\": a hopping slice moves (%d slice%s)\n", c.sched_plan, c.nfreqs, c.nfreqs == 1 ? "" : "s");
+        else if (edited)
             fprintf(stderr, "[sched] band set \"%s\" was edited: putting the change on the radio (%d slice%s%s%s)\n",
                     c.sched_plan, c.nfreqs, c.nfreqs == 1 ? "" : "s", c.cw_bands[0] ? ", CW " : "", c.cw_bands);
         else if (turn)

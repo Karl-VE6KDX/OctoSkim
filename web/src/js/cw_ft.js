@@ -87,13 +87,13 @@ function renderFt() {
   $("ftInfo").textContent = !d.enabled && !(d.bands || []).length ? "FT8/FT4 off (pick FT8 or FT4 for a slice under Settings > Bands and slices)"
     : (d.bands || []).length ? (d.bands.map(b => `${b.band} m: ${b.modes}`).join(" · ") + ` · ${d.total.toLocaleString()} decodes so far · showing the last 2 cycles`)
     : "No FT8 or FT4 bands yet: pick FT8 or FT4 for a slice under Settings > Bands and slices, or tick CW skimmer bands";
-  const rows = list.filter(x => (!fb || x.band === fb) && (!fm || x.mode === fm) && (!fc || x.text.includes(fc)) && (!cq || x.cq)).slice(0, 500);
+  const rows = list.filter(x => (!fb || x.band === fb) && (!fm || (fm === "off" ? x.off : x.mode === fm)) && (!fc || x.text.includes(fc)) && (!cq || x.cq)).slice(0, 500);
   $("ftRows").innerHTML = rows.length ? rows.map(x => {
     const t = fmtTime(x.t, true);
     const km = cfg && cfg.grid && x.grid ? distKm(cfg.grid, x.grid) : null;
     const msg = esc(x.text).replace(esc(x.call), `<span class="call">${esc(x.call)}</span>`);
     return `<tr><td>${t}</td><td>${esc(x.band)} m${x.rx ? ` <span class="dim" title="Heard on the Web-888">${esc(x.rx)}</span>` : ""}</td><td>${x.mode}</td><td class="num">${x.snr}</td><td class="num">${x.dt.toFixed(1)}</td>` +
-      `<td class="num">${x.mhz.toFixed(6)}</td><td>${msg}</td><td class="num">${km != null ? Math.round(km).toLocaleString() : ""}</td></tr>`;
+      `<td class="num">${x.mhz.toFixed(6)}${x.off ? ' <span class="dim" title="Off the band\'s usual FT8/FT4 frequency">off freq</span>' : ""}</td><td>${msg}</td><td class="num">${km != null ? Math.round(km).toLocaleString() : ""}</td></tr>`;
   }).join("") : '<tr><td colspan="8" class="dim">No FT8/FT4 decodes yet. They come in every 15 s (FT8) and 7.5 s (FT4).</td></tr>';
 }
 for (const id of ["ftBand", "ftMode", "ftCq"]) $(id).addEventListener("change", renderFt);
