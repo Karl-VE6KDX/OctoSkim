@@ -34,7 +34,19 @@
 <b>Octo<span>Skim</span></b></a><nav><a href="index.html">Home</a><a href="download.html">Download</a><a href="guide.html">User Guide</a><a href="releases.html" class=on>Release Notes</a><a href="support.html">Support</a><a href="about.html">About</a></nav></div></header>
 <main class="wrap">
 <h1>Release notes</h1><p class="lead">What changed in each version. Downloads are on
-<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.40.0 (not released yet): updates, cross-site protection, an easier start</h2>
+<a href="https://github.com/Karl-VE6KDX/OctoSkim/releases">GitHub Releases</a>.</p><div class="rel"><h2>0.41.0 (2027-01-01): band hopping, FT8 off the usual frequency</h2>
+<ul><li>
+<b>Band hopping</b> (GitHub issue #7, VE2FXL): a Schedule time slot&#x27;s band set can have up to 4 <b>hoppers</b> (hopping slices). Each has one mode (WSPR, FT8 or FT4), a list of bands and an antenna. It moves to the next band in its list when a band is quiet: fewer than 3 decodes in the last minute for FT8/FT4 (judged after 75 s), or in its last whole slot for WSPR (WSPR moves only on an even minute, so at least 4 minutes per band). <b>Move on after N min</b> also leaves a busy band after that long, unless <b>Stay while busy</b> is ticked. Bands another receiver of the set already has are skipped. The slice is retuned in place just before the next cycle, so no slot is lost. The Schedule page shows where each hopping slice is now, since when and its decodes; the log says <code>[hop] FT8 hopper H1: 40m -&gt; 30m (quiet after 78 s)</code>. Hoppers count as one slice each for the radio. In the matrix, each band a hopper may visit is marked H1, H2 on its antenna&#x27;s row (filled where it is now), fixed boxes say slice or IQ, and bands the set already has are greyed out in a hopper&#x27;s list. A hopper never goes onto a band another receiver of the set has (that would restart every band), starts on the first free band, and stays put when none is free. Hopper slices carry an H1/H2 badge on Status, the Console and Settings &gt; Bands and slices, and with the schedule on the Settings grid shows where each hopper is now (dashed H1 now box with its slice letter).
+</li><li>
+<b>FT8 off the usual frequency</b> (GitHub issue #17, VE2FXL): Settings &gt; Bands and slices &gt; <b>FT8 off the usual frequency</b> looks at the whole of every IQ stream each FT8 cycle for FT8-shaped signals (even 50 Hz tone groups; CW carriers and RTTY pairs are left out) and decodes up to 4 more 3 kHz windows per band, at Normal depth without AP, after the usual windows and only while the PC keeps up. Off by default.
+</li><li>
+<b>Extra FT8/FT4 frequencies</b>: dial frequencies you type in (for example <code>14.090, 7.056, 14.084/4</code>) are decoded every cycle wherever an IQ stream reaches them.
+</li><li>
+Decodes from these windows are tagged <b>off freq</b> on the FT8/FT4 Decodes list (filter: Off the usual frequency) and go to the panadapter, PSKReporter, the telnet port and WSJT-X UDP like the rest. A signal that two windows both reach is reported once. The setting shows which part of each band the IQ streams cover.
+</li><li>
+The FT8/FT4 decode queue now puts the usual windows first, so the extra windows never delay them.
+</li></ul>
+<h2>0.40.0 (2026-12-31): updates, cross-site protection, an easier start</h2>
 <ul><li>
 <b>Update notice</b>: a minute after start and once a day OctoSkim asks GitHub for the newest release (Settings &gt; Updates, on by default; nothing about the station is sent). A newer one shows as a line under the header with What&#x27;s new and Not now. Settings &gt; Updates shows the version running and the latest, with Check now.
 </li><li>
@@ -1179,7 +1191,7 @@ WSPRnet upload; one log line per decode; fix for decodes with an unresolved (has
 Headless SmartSDR API client: DAX audio from every slice of one station, wsprd decoder, spots on the panadapter.
 </li></ul></div>
 </main>
-<footer><div class="wrap">OctoSkim 0.40.0 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
+<footer><div class="wrap">OctoSkim 0.41.0 · Designed and tested by VE6KDX. Code written by Claude (Anthropic) using Claude Code · Free software under the
 <a href="https://github.com/Karl-VE6KDX/OctoSkim/blob/main/LICENSE">GNU GPL v3</a> · <a href="https://github.com/Karl-VE6KDX/OctoSkim">Source on GitHub</a><br>
 OctoSkim is not affiliated with or endorsed by FlexRadio. FlexRadio, SmartSDR and FLEX-6000/8000 are trademarks of their owners.</div></footer>
 </body></html>
