@@ -589,3 +589,5 @@ table.agt tr.agon td:nth-child(2) { color: var(--ok); font-weight: 600; }
 .antrow .antName { width: 150px; }
 .antbands { display: flex; flex-wrap: wrap; gap: 3px; }
 .antbands .pchip { padding: 1px 7px; font-size: 12px; }
+
+.hbands .hb.taken { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255,255,255,.06) 4px 8px); opacity: .55; }

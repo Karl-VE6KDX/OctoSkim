@@ -66,13 +66,21 @@ static const char *mode_of_freq(double mhz) {
 }
 static bool is_wspr(double mhz) { return !strcmp(mode_of_freq(mhz), "WSPR"); }
 
+static bool band_taken(const struct plan *p, int self, const char *b);
+
 /// Follow the band set: a new set (or new hopping slices) starts each at its first band.
 static void sync_plan(const struct plan *p, int64_t now) {
     if (!strcmp(H.plan, p->name) && H.nhop == p->nhop && !memcmp(H.cfg, p->hop, sizeof(H.cfg))) return;
     snprintf(H.plan, sizeof(H.plan), "%s", p->name);
     H.nhop = p->nhop;
     memcpy(H.cfg, p->hop, sizeof(H.cfg));
-    for (int h = 0; h < MAX_HOP; ++h) H.idx[h] = 0, H.since[h] = now, H.busy[h] = -1, H.moves[h] = 0;
+    for (int h = 0; h < MAX_HOP; ++h) H.idx[h] = MAX_HOP_BANDS, H.since[h] = now, H.busy[h] = -1, H.moves[h] = 0;
+    // each starts on its first band that no other receiver of the set has (the later ones see the earlier ones' picks; MAX_HOP_BANDS = not chosen yet)
+    for (int h = 0; h < p->nhop; ++h) {
+        int k = 0;
+        while (k < p->hop[h].n - 1 && band_taken(p, h, iq_band_of(p->hop[h].mhz[k]))) ++k;
+        H.idx[h] = k;
+    }
 }
 
 void hop_effective(const struct plan *p, struct plan *out, const char *def_ant) {
@@ -113,7 +121,7 @@ static bool band_taken(const struct plan *p, int self, const char *b) {
     snprintf(pat, sizeof(pat), ",%s,", b);
     if (strstr(cw, pat)) return true;
     for (int h = 0; h < p->nhop; ++h) {
-        if (h == self) continue;
+        if (h == self || H.idx[h] >= MAX_HOP_BANDS) continue;
         const char *x = iq_band_of(p->hop[h].mhz[H.idx[h] % p->hop[h].n]);
         if (x && !strcmp(x, b)) return true;
     }
@@ -139,19 +147,22 @@ bool hop_step(const struct plan *p, int64_t boundary) {
         H.busy[h] = n;
         const bool busy = n >= BUSY;
         const int64_t stayed = boundary - H.since[h];
-        bool move = known && !busy;
+        // on a band another receiver of the set has (where it started, or the set changed): leave it at once
+        const bool dup = band_taken(p, h, iq_band_of(cur));
+        bool move = dup || (known && !busy);
         if (x->move_min > 0 && stayed >= (int64_t) x->move_min * 60 - 1 && !(x->stay && busy)) move = true;
         if (!move) continue;
-        // the next band that no other receiver of the set has
-        int k = H.idx[h];
-        for (int tries = 0; tries < x->n - 1; ++tries) {
+        // the next band that no other receiver of the set has; none free: stay where it is
+        int k = H.idx[h] % x->n;
+        bool found = false;
+        for (int tries = 0; tries < x->n - 1 && !found; ++tries) {
             k = (k + 1) % x->n;
-            if (!band_taken(p, h, iq_band_of(x->mhz[k]))) break;
+            found = !band_taken(p, h, iq_band_of(x->mhz[k]));
         }
-        if (k == H.idx[h] % x->n) continue;
+        if (!found) continue;
         const char *from_b = iq_band_of(cur), *to_b = iq_band_of(x->mhz[k]);
         fprintf(stderr, "[hop] %s hopping slice %d: %sm -> %sm (%s after %lld s)\n", mode_of_freq(cur), h + 1,
-                from_b ? from_b : "?", to_b ? to_b : "?", known && !busy ? "quiet" : "time to move on", (long long) stayed);
+                from_b ? from_b : "?", to_b ? to_b : "?", dup ? "another receiver has it" : known && !busy ? "quiet" : "time to move on", (long long) stayed);
         H.idx[h] = k;
         H.since[h] = boundary;
         H.busy[h] = -1;

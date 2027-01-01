@@ -528,10 +528,13 @@ function hopLive(planName, i) {
 function hopHtml(p, dis) {
   if (!p || typeof modOn === "function" && !modOn("sched")) return "";
   const ants = antList().filter(a => a !== "XVTR");
+  // bands this set already skims on a fixed receiver (or CW): a hopping slice skips them, so they can't be picked
+  const fixed = new Set([...p.freqs.map(f => bandOf(f).replace(/m$/, "")), ...cwOf(p)]);
   const rows = (p.hop || []).map((h, i) => {
     const mode = modeOfFreq(h.freqs[0] || 0);
-    const chips = HOP_BANDS.filter(b => hopFreq(b, mode)).map(b => { const f = hopFreq(b, mode), on = h.freqs.some(x => sameF(x, f));
-      return `<button type="button" class="mmode hb${on ? " on" : ""}" data-h="${i}" data-f="${f}" title="${mode} on ${b} m"${dis}>${b}</button>`; }).join("");
+    const chips = HOP_BANDS.filter(b => hopFreq(b, mode)).map(b => { const f = hopFreq(b, mode), on = h.freqs.some(x => sameF(x, f)), tk = fixed.has(b);
+      return `<button type="button" class="mmode hb${on ? " on" : ""}${tk ? " taken" : ""}" data-h="${i}" data-f="${f}" title="${tk ? `This set already skims ${b} m on another receiver, so this slice skips it` : `${mode} on ${b} m`}"${tk && !on ? " disabled" : dis}>${b}</button>`; }).join("");
+    const free = h.freqs.filter(f => !fixed.has(bandOf(f).replace(/m$/, ""))).length;
     return `<div class="hoprow">
       <b>Slice ${i + 1}</b>
       <select class="hmode" data-h="${i}" title="One mode per hopping slice"${dis}>${MODES.map(m => `<option${m === mode ? " selected" : ""}>${m}</option>`).join("")}</select>
@@ -540,7 +543,7 @@ function hopHtml(p, dis) {
       <label class="sub" title="Leave a band after this long even when it's busy">Move on <select class="hmove" data-h="${i}"${dis}>${HOP_MOVES.map(m => `<option value="${m}"${m === (h.move || 0) ? " selected" : ""}>${m ? "after " + m + " min" : "only when quiet"}</option>`).join("")}</select></label>
       <label class="chk${h.move ? "" : " hidden"}" title="While the band has 3 or more decodes a minute, stay and ignore the move-on time"><input type="checkbox" class="hstay" data-h="${i}"${h.stay ? " checked" : ""}${dis}> Stay while busy</label>
       <button type="button" class="small hdel" data-h="${i}" title="Remove this hopping slice"${dis}>Remove</button>
-      ${h.freqs.length < 2 ? `<span class="sub" style="color:var(--warn)">Pick two bands or more.</span>` : hopLive(p.name, i)}
+      ${h.freqs.length < 2 ? `<span class="sub" style="color:var(--warn)">Pick two bands or more.</span>` : free < 2 ? `<span class="sub" style="color:var(--warn)">${free ? "Only one of its bands is" : "None of its bands are"} free: the set already skims the rest. Pick bands that aren't in the matrix above.</span>` : hopLive(p.name, i)}
     </div>`;
   }).join("");
   return `<div class="hopbox">
