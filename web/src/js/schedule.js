@@ -314,6 +314,11 @@ function mxHtml(cur, o) {
   const head = MX_BANDS.map(b => { const [t, c, x, badge] = o.head(b); return `<div class="mxh"><b>${b} m${badge || ""}</b>${x || ""}<span class="mxtag" style="color:${c}">${t}</span></div>`; }).join("");
   const rows = ants.map(a => `<div class="mxa"><b>${esc(a)}</b><span>${antNote(a)}</span></div>` + MX_BANDS.map(b => {
     const in_ = ((cur.bands[b] || {}).ants || []).includes(a);
+    // "running now" grids (Settings with the schedule on): a band only a hopper is on shows as that hopper, not a fixed box
+    const fa = ((cur.bands[b] || {}).f || []).filter(([, x]) => x === a);
+    const visit = in_ && o.hopNow && fa.length ? o.hopNow.filter(h => fa.some(([f]) => Math.abs(f - h.mhz) < 0.0005)) : [];
+    if (visit.length && visit.length >= fa.length)
+      return `<button type="button" class="mxc mxhop mxhopnow" data-b="${b}" data-a="${esc(a)}" aria-pressed="false" title="${b} m on ${esc(a)}: ${visit.map(h => `hopper ${h.n} (${h.mode}) is visiting it now`).join("; ")}. Hoppers are set on the Schedule page." disabled>${visit.map(h => "H" + h.n).join(" ")}<small>now${visit.map(h => h.letter ? " · " + h.letter : "").join("")}</small></button>`;
     // what the receiver is (0.41.0): a slice, or one IQ stream for the band's modes
     const kind = in_ && o.ck.r ? (o.ck.r.iq.some(y => y.band === b && (!y.ant || y.ant === a)) ? "IQ" : "slice") : "";
     // hopping slices (0.41.0): the bands each may visit on its antenna, filled where it is now

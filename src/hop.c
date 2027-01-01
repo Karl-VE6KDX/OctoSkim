@@ -161,7 +161,7 @@ bool hop_step(const struct plan *p, int64_t boundary) {
         }
         if (!found) continue;
         const char *from_b = iq_band_of(cur), *to_b = iq_band_of(x->mhz[k]);
-        fprintf(stderr, "[hop] %s hopping slice %d: %sm -> %sm (%s after %lld s)\n", mode_of_freq(cur), h + 1,
+        fprintf(stderr, "[hop] %s hopper H%d: %sm -> %sm (%s after %lld s)\n", mode_of_freq(cur), h + 1,
                 from_b ? from_b : "?", to_b ? to_b : "?", dup ? "another receiver has it" : known && !busy ? "quiet" : "time to move on", (long long) stayed);
         H.idx[h] = k;
         H.since[h] = boundary;
