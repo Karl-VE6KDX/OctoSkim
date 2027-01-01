@@ -410,3 +410,16 @@ function fmtW(dbm) {
   if (window.ResizeObserver) new ResizeObserver(set).observe(tb);
   else window.addEventListener("resize", set);
 })();
+
+// 0.41.0: which hopper (1-4) is on this dial now, 0 if none; and the slice letter running a dial, "" if none
+function hopOf(mhz) {
+  const hs = (typeof state !== "undefined" && state && state.hop) || [];
+  const k = hs.findIndex(x => Math.abs(x.mhz - mhz) < 0.0005);
+  return k >= 0 ? k + 1 : 0;
+}
+function sliceAt(mhz, ant) {
+  const sl = (typeof state !== "undefined" && state && state.slices) || [];
+  const x = sl.find(y => !y.src && Math.abs(y.dial_mhz - mhz) < 0.0005 && (!ant || !y.ant || y.ant === ant));
+  return x ? x.letter : "";
+}
+const hopBadge = mhz => { const n = hopOf(mhz); return n ? ` <span class="hopn" title="Hopper ${n}: moves between bands (Schedule page)">H${n}</span>` : ""; };

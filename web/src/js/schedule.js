@@ -182,6 +182,7 @@ function setModel(p) {
     if (!b || !MX_BANDS.includes(b)) { M.extra.push([f, ant]); return; }
     const x = band(b);
     if (!x.ants.includes(ant)) x.ants.push(ant);
+    (x.f || (x.f = [])).push([f, ant]); // dials, for the live slice letters (0.41.0)
     const m = modeOfFreq(f); x.m[m] = true;
     if (b === "60" && m === "WSPR") M.w60 = f;
   });
@@ -318,8 +319,10 @@ function mxHtml(cur, o) {
     // hopping slices (0.41.0): the bands each may visit on its antenna, filled where it is now
     const hs = !in_ ? (o.hop || []).filter(h => h.ant === a && h.bands.includes(b)) : [];
     const hnow = hs.filter(h => h.now === b);
-    let lab = in_ ? (o.ck.scu[a] && ((cfg && cfg.scus) || 2) > 1 ? "SCU " + o.ck.scu[a] : "On") + (kind ? `<small>${kind}</small>` : "") : "·";
-    if (hs.length) lab = hs.map(h => "H" + h.n).join(" ") + (hnow.length ? "<small>now</small>" : "");
+    // the slice letter running it, when this set is on the air (the same letters as Status and Console)
+    const let_ = in_ && kind === "slice" && o.live ? ((cur.bands[b] || {}).f || []).filter(([, fa]) => fa === a).map(([f]) => sliceAt(f, a)).find(Boolean) || "" : "";
+    let lab = in_ ? (o.ck.scu[a] && ((cfg && cfg.scus) || 2) > 1 ? "SCU " + o.ck.scu[a] : "On") + (kind ? `<small>${kind === "slice" && let_ ? "slice " + let_ : kind}</small>` : "") : "·";
+    if (hs.length) lab = hs.map(h => "H" + h.n).join(" ") + (hnow.length ? `<small>now${hnow.map(h => h.letter ? " · " + h.letter : "").join("")}</small>` : "");
     const htitle = hs.length ? ". " + hs.map(h => `Hopper ${h.n} (${h.mode}) visits ${b} m${h.now === b ? " and is on it now" : ""}`).join("; ") : "";
     const deaf = !antHears(a, b) ? " mxno" : "", amp = (antInfo()[a] || {}).amp ? " (through the amplifier)" : "";
     return `<button type="button" class="mxc${in_ ? on : ""}${deaf}${hs.length ? " mxhop" : ""}${hnow.length ? " mxhopnow" : ""}" data-b="${b}" data-a="${esc(a)}" aria-pressed="${in_}" aria-label="${b} m on ${esc(a)}" title="${b} m on ${esc(a)}${esc(antName(a) ? " " + antName(a) : "")}${kind ? " (" + (kind === "IQ" ? "from the band's IQ stream" : "its own slice") + ")" : ""}${amp}${deaf ? ": not marked as hearing " + b + " m (Settings > Antennas)" : ""}${esc(htitle)}"${dis}>${lab}</button>`;
@@ -436,8 +439,8 @@ function renderSlotEd() {
     return [t, c, `<span class="bar2" title="${in1 && in2 ? "In both sets" : in1 ? "Set 1 only" : in2 ? "Set 2 only" : "Not used"}"><i class="${in1 ? "h1" : ""}"></i><i class="${in2 ? "h2" : ""}"></i></span>`, iq];
   };
   const liveHop = ((state && state.hop) || []).filter(x => x.plan === P[selSet].name && state.run === "running" && cfg && cfg.sched_plan === P[selSet].name);
-  const hopM = (P[selSet].hop || []).map((h, i) => ({ n: i + 1, ant: h.ant || defAnt(), mode: modeOfFreq(h.freqs[0] || 0), bands: h.freqs.map(f => bandOf(f).replace(/m$/, "")), now: liveHop[i] ? liveHop[i].band : "" }));
-  const grid = mxHtml(cur, { ck, set: selSet, dis, head, modeSub: "this set", hop: hopM });
+  const hopM = (P[selSet].hop || []).map((h, i) => ({ n: i + 1, ant: h.ant || defAnt(), mode: modeOfFreq(h.freqs[0] || 0), bands: h.freqs.map(f => bandOf(f).replace(/m$/, "")), now: liveHop[i] ? liveHop[i].band : "", letter: liveHop[i] ? sliceAt(liveHop[i].mhz) : "" }));
+  const grid = mxHtml(cur, { ck, set: selSet, dis, head, modeSub: "this set", hop: hopM, live: !!(state && state.run === "running" && cfg && cfg.sched_plan === P[selSet].name) });
   // turns
   const now = Date.now() / 1000 + skew, allDay = span && span.t1 - span.t0 >= 86400 - 60;
   let turns = span ? slotTurns(span.t0, span.t1, e.swap, 400) : [{ t: 0, set: 0 }];
@@ -546,7 +549,7 @@ function hopHtml(p, dis) {
       return `<button type="button" class="mmode hb${on ? " on" : ""}${tk ? " taken" : ""}" data-h="${i}" data-f="${f}" title="${tk ? `This set already skims ${b} m on another receiver, so this slice skips it` : `${mode} on ${b} m`}"${tk && !on ? " disabled" : dis}>${b}</button>`; }).join("");
     const free = h.freqs.filter(f => !fixed.has(bandOf(f).replace(/m$/, ""))).length;
     return `<div class="hoprow">
-      <b class="hopn" title="Hopping slice ${i + 1}: marked H${i + 1} in the matrix above">H${i + 1}</b> <b>Hopper ${i + 1}</b>
+      <b class="hopn" title="Hopping slice ${i + 1}: marked H${i + 1} in the matrix above, and on the Status and Console pages">H${i + 1}</b> <b>Hopper ${i + 1}</b>
       <select class="hmode" data-h="${i}" title="One mode per hopper"${dis}>${MODES.map(m => `<option${m === mode ? " selected" : ""}>${m}</option>`).join("")}</select>
       <span class="hbands">${chips}</span>
       <select class="hant" data-h="${i}" title="Antenna"${dis}>${ants.map(a => `<option${a === (h.ant || defAnt()) ? " selected" : ""}>${esc(a)}</option>`).join("")}</select>

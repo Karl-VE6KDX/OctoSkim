@@ -84,7 +84,7 @@ function updateBandCount() {
     const row = `<span class="mxiqrow">${iq}</span>`; // under the band name: the Settings page is too narrow for it beside
     return x && x.ants.length > 1 ? ["SIDE BY SIDE", "#c9a6ff", row] : ["", "", row];
   };
-  $("bandGrid").innerHTML = mxHtml(bandsM, { ck, set: 0, dis: ro ? " disabled" : "", head, modeSub: ro ? "running now" : "" }) +
+  $("bandGrid").innerHTML = mxHtml(bandsM, { ck, set: 0, dis: ro ? " disabled" : "", head, modeSub: ro ? "running now" : "", live: !!(state && state.run === "running") }) +
     `<div class="hint" style="margin-top:8px">${ro ? "Shown only: the schedule picks these bands." : "Click a box to skim that band on that antenna, then its modes below."} <b>SIDE BY SIDE</b>: one band on two antennas (WSPRnet gets the better copy). <span class="mxiq">IQ</span> the band comes from one IQ stream (its modes and CW together) instead of a slice per mode.</div>`;
   if (!ro) mxBind($("bandGrid"), editBands);
   // the count line: 630/2200 m slices can also run FST4W/FST4, so name them by band ("630m WSPR+FST4W")
