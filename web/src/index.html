@@ -185,7 +185,7 @@
     <p class="intro" data-help="ft8">FT8, FT4 and FST4 messages decoded in the last two cycles, newest first, the way WSJT-X shows them.</p>
     <div class="toolbar">
       <select id="ftBand"><option value="">All bands</option></select>
-      <select id="ftMode"><option value="">All modes</option><option>FT8</option><option>FT4</option><option>FST4</option></select>
+      <select id="ftMode"><option value="">All modes</option><option>FT8</option><option>FT4</option><option>FST4</option><option value="off">Off the usual frequency</option></select>
       <input id="ftCall" placeholder="Call or text" size="14">
       <label class="chk"><input type="checkbox" id="ftCq"> CQ only</label>
       <span class="spacer"></span>
@@ -411,6 +411,10 @@
           <p class="hint" style="margin:10px 0 0">The same grid as a time slot on the Schedule page. Click a box to skim that band on that antenna, then pick its modes in the row below it. Each mode is a slice (20 m WSPR and 20 m FT8 = two slices) unless the band uses an IQ stream. One band on two antennas runs side by side. On 2200 m and 630 m, FST4W and FST4 (with their period in seconds) decode from the same slice as WSPR. CW here is the CW skimmer.</p>
           <label class="chk" style="margin-top:8px"><input type="checkbox" id="iq_auto"><span>IQ streams for busy bands: a band with two or more modes ticked uses one IQ stream instead of a slice per mode (marked IQ over the band)</span></label>
           <div class="hint">The stream is sized to just the ticked modes (20 m WSPR + FT8 fits in 48 kHz). Up to 4 IQ streams, shared with the CW skimmer.</div>
+          <label class="chk flexonly" style="margin-top:8px"><input type="checkbox" id="ftx_wide"><span>FT8 off the usual frequency: look for FT8 anywhere in the IQ streams (DXpeditions), up to 4 more 3 kHz windows per band at Normal depth</span></label>
+          <div class="row flexonly" style="margin-top:4px"><label for="ftx_extra">Extra FT8/FT4 frequencies</label><input id="ftx_extra" placeholder="14.090, 7.056, 14.084/4" style="width:220px"></div>
+          <div class="hint flexonly">Dial frequencies in MHz, always decoded where an IQ stream reaches them (add /4 for FT4). Both need an IQ stream on the band: a CW skimmer band, or a band marked IQ. Decodes show "off freq" on the FT8 page and go to PSKReporter and the spot feeds like any other.</div>
+          <div class="count flexonly" id="ftxCover" style="margin-top:2px"></div>
           <div class="capbar" id="capBar"></div>
           <p class="count" id="bandCount" style="margin:4px 0 8px"></p>
           <div class="mxwrap" id="bandGrid"></div>

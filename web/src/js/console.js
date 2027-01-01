@@ -278,7 +278,7 @@ function cxRenderRail() {
     const s = sl.find(x => x.letter === c.letter) || {};
     const on = cxView && cxView.k === "s" && cxView.i === c.i;
     const fill = s.last_fill !== undefined && s.packets ? s.last_fill : null;
-    h += `<button class="cxSl${on ? " on" : ""}" data-k="s" data-i="${c.i}"><span class="cxFl">${esc(c.letter)}</span><span class="cxSi"><span class="cxR1"><b>${esc(bandOf(c.dial_mhz))}</b><span class="f">${c.dial_mhz.toFixed(4)}</span><span class="cxMd">${esc(cxModes(c))}</span></span>` +
+    h += `<button class="cxSl${on ? " on" : ""}" data-k="s" data-i="${c.i}"><span class="cxFl">${esc(c.letter)}</span><span class="cxSi"><span class="cxR1"><b>${esc(bandOf(c.dial_mhz))}</b><span class="f">${c.dial_mhz.toFixed(4)}</span><span class="cxMd">${esc(cxModes(c))}</span>${hopBadge(c.dial_mhz)}</span>` +
       `<span class="cxMb"><i style="width:${fill === null ? 0 : Math.min(100, fill)}%"></i></span></span></button>`;
   }
   if (cxIq.length) {

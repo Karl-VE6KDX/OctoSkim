@@ -514,6 +514,11 @@ table.agt tr.agon td:nth-child(2) { color: var(--ok); font-weight: 600; }
   .gl { border-bottom: 1px dotted #9fb3c8; cursor: help; position: relative; outline: none; }
   .gl:hover::after, .gl:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 1.5em; z-index: 70; width: min(320px, 80vw); background: #0b1117; color: var(--text); border: 1px solid var(--accent); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; font-weight: 400; line-height: 1.4; white-space: normal; box-shadow: 0 8px 24px rgba(0,0,0,.5); pointer-events: none; }
   details.more { margin-top: 6px; } details.more > summary { cursor: pointer; color: var(--accent); margin: 4px 0 6px; font-size: .92em; }
+  .hopbox { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line, #2a3440); border-radius: 8px; }
+  .hophead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 4px; }
+  .hoprow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line, #2a3440); }
+  .hbands { display: inline-flex; flex-wrap: wrap; gap: 3px; } .hbands .mmode { min-width: 38px; }
+  .hoplive { color: var(--ok); font-size: 12px; }
   .wzmore { margin-top: 8px; } .wzmore summary { cursor: pointer; color: var(--accent, #4aa3df); margin-bottom: 6px; }
   .modgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
   .modcard { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); }
@@ -584,3 +589,9 @@ table.agt tr.agon td:nth-child(2) { color: var(--ok); font-weight: 600; }
 .antrow .antName { width: 150px; }
 .antbands { display: flex; flex-wrap: wrap; gap: 3px; }
 .antbands .pchip { padding: 1px 7px; font-size: 12px; }
+
+.hbands .hb.taken { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255,255,255,.06) 4px 8px); opacity: .55; }
+.mxc small { display: block; font-size: 9px; font-weight: 400; opacity: .75; line-height: 1; }
+.mxc.mxhop { border-style: dashed; border-color: var(--accent, #5aa9ff); color: var(--accent, #5aa9ff); font-size: 11px; }
+.mxc.mxhopnow { background: rgba(90,169,255,.22); font-weight: 700; }
+.hopn { display: inline-block; padding: 0 5px; border: 1px dashed var(--accent, #5aa9ff); border-radius: 4px; color: var(--accent, #5aa9ff); font-size: 11px; }

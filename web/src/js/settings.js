@@ -84,7 +84,7 @@ function updateBandCount() {
     const row = `<span class="mxiqrow">${iq}</span>`; // under the band name: the Settings page is too narrow for it beside
     return x && x.ants.length > 1 ? ["SIDE BY SIDE", "#c9a6ff", row] : ["", "", row];
   };
-  $("bandGrid").innerHTML = mxHtml(bandsM, { ck, set: 0, dis: ro ? " disabled" : "", head, modeSub: ro ? "running now" : "" }) +
+  $("bandGrid").innerHTML = mxHtml(bandsM, { ck, set: 0, dis: ro ? " disabled" : "", head, modeSub: ro ? "running now" : "", live: !!(state && state.run === "running"), hopNow: ro ? ((state && state.hop) || []).map((h, i) => ({ n: i + 1, mhz: h.mhz, mode: h.mode, letter: sliceAt(h.mhz) })) : null }) +
     `<div class="hint" style="margin-top:8px">${ro ? "Shown only: the schedule picks these bands." : "Click a box to skim that band on that antenna, then its modes below."} <b>SIDE BY SIDE</b>: one band on two antennas (WSPRnet gets the better copy). <span class="mxiq">IQ</span> the band comes from one IQ stream (its modes and CW together) instead of a slice per mode.</div>`;
   if (!ro) mxBind($("bandGrid"), editBands);
   // the count line: 630/2200 m slices can also run FST4W/FST4, so name them by band ("630m WSPR+FST4W")
@@ -269,7 +269,7 @@ async function loadConfig() {
   $("adif_path").value = cfg.adif_path || ""; $("lotw_path").value = cfg.lotw_path || "";
   $("n1mm_on").checked = cfg.n1mm_port > 0; $("n1mm_port").value = cfg.n1mm_port > 0 ? cfg.n1mm_port : 12060;
   $("first_dax").value = cfg.first_dax; $("gain").value = cfg.gain; $("wspr_threads").value = String(cfg.wspr_threads || 0);
-  $("remote_control").checked = cfg.remote_control !== false; $("autostart").checked = cfg.autostart; $("update_check").checked = cfg.update_check !== false; $("update_auto").checked = !!cfg.update_auto; $("antenna").value = cfg.antenna; renderKeepBox(cfg.keep_slice || ""); setMf(cfg.multiflex !== false); $("standalone").checked = cfg.standalone; $("narrow_filter").checked = cfg.narrow_filter; $("mute_slices").checked = cfg.mute_slices !== false; $("slice_agc").value = cfg.slice_agc || "slow"; $("dsp_off").checked = cfg.dsp_off !== false; $("wnb").checked = !!cfg.wnb; renderRfgain(cfg.rfgain || ""); $("light_display").checked = cfg.light_display !== false; $("pan_zoom_khz").value = String(cfg.pan_zoom_khz ?? 3); $("cw_bands").value = cfg.cw_bands || ""; $("iq_rate").value = String(cfg.iq_rate || 192000); $("iq_auto").checked = cfg.iq_auto !== false; $("scp").checked = cfg.scp !== false; $("ftx").checked = cfg.ftx !== false;
+  $("remote_control").checked = cfg.remote_control !== false; $("autostart").checked = cfg.autostart; $("update_check").checked = cfg.update_check !== false; $("update_auto").checked = !!cfg.update_auto; $("antenna").value = cfg.antenna; renderKeepBox(cfg.keep_slice || ""); setMf(cfg.multiflex !== false); $("standalone").checked = cfg.standalone; $("narrow_filter").checked = cfg.narrow_filter; $("mute_slices").checked = cfg.mute_slices !== false; $("slice_agc").value = cfg.slice_agc || "slow"; $("dsp_off").checked = cfg.dsp_off !== false; $("wnb").checked = !!cfg.wnb; renderRfgain(cfg.rfgain || ""); $("light_display").checked = cfg.light_display !== false; $("pan_zoom_khz").value = String(cfg.pan_zoom_khz ?? 3); $("cw_bands").value = cfg.cw_bands || ""; $("iq_rate").value = String(cfg.iq_rate || 192000); $("iq_auto").checked = cfg.iq_auto !== false; $("scp").checked = cfg.scp !== false; $("ftx").checked = cfg.ftx !== false; $("ftx_wide").checked = !!cfg.ftx_wide; $("ftx_extra").value = cfg.ftx_extra || ""; ftxCover();
   { // APRS (0.29.0)
     const ants = (cfg.ant_list ? cfg.ant_list.split(",") : ["ANT1", "ANT2", "RX_A", "RX_B", "XVTR"]).filter(Boolean);
     if (!ants.includes("XVTR")) ants.push("XVTR");
@@ -312,3 +312,17 @@ async function loadConfig() {
   if (!cfg.setup_done && canControl !== false && !sessionStorage.getItem("wzLater") && $("setupDlg").classList.contains("hidden")) openSetup();
 }
 
+
+// 0.41.0: which part of each band the FT8 search off the usual frequency covers now
+async function ftxCover() {
+  const el = $("ftxCover");
+  if (!el) return;
+  try {
+    const r = await fetch("/api/ftx"); if (!r.ok) return;
+    const d = await r.json();
+    const w = (d.bands || []).filter(b => b.source === "iq").map(b => {
+      const m = /anywhere in ([\d.]+)-([\d.]+)/.exec(b.modes || ""); return m ? `${b.band} m ${m[1]}-${m[2]}` : "";
+    }).filter(Boolean);
+    el.textContent = w.length ? "Searched now: " + w.join(", ") + " MHz." : "";
+  } catch (e) { }
+}

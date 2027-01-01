@@ -13,7 +13,7 @@ function modeOfFreq(f) {
   for (const b of BANDS) { if (Math.abs(f - b[2]) < 0.0002) return "FT8"; if (b[3] && Math.abs(f - b[3]) < 0.0002) return "FT4"; }
   return "WSPR";
 }
-let lastNoteKey = "";
+let lastHopKey = null, lastNoteKey = "";
 let MAX_SLICES = 8;
 let canControl = true, isLocal = true; // false on other devices in view-only mode (see checkControl)
 const radioName = () => (cfg && cfg.radio_model) || "radio";
@@ -206,6 +206,14 @@ function renderHeader() {
   if (cfg && noteKey !== lastNoteKey) { lastNoteKey = noteKey; renderPlanNote(); } // the next turn's time in Bands and slices
   // The schedule switched plans: show the new bands in Settings (unless something there is being edited).
   if (cfg && sc && sc.plan !== (cfg.sched_plan || "") && !dirty && !cfgLoading && !schedSaveTimer) { cfgLoading = true; loadConfig().finally(() => { cfgLoading = false; }); }
+  // A hopper moved (0.41.0): the bands running now changed, so Settings' grid and the Schedule matrix follow it
+  const hopKey = (s.hop || []).map(h => h.plan + h.mhz).join("|") + "/" + s.run;
+  if (hopKey !== lastHopKey) {
+    const first = lastHopKey === null; lastHopKey = hopKey;
+    if (!first && cfg && !dirty && !cfgLoading && !schedSaveTimer) { cfgLoading = true; loadConfig().finally(() => { cfgLoading = false; }); }
+    else if (first && typeof updateBandCount === "function" && typeof bandsM !== "undefined" && bandsM) updateBandCount();
+    if (!$("tab-sched").classList.contains("hidden") && typeof renderSlots === "function") renderSlots();
+  }
   // Sun times or the plan in use changed (or arrived after the page loaded): redraw the whole Schedule page, unless
   // something on it is being edited.
   const sunKey = sc ? [sc.sunrise, sc.sunset, sc.plan, sc.on].join("|") : "";
@@ -410,3 +418,16 @@ function fmtW(dbm) {
   if (window.ResizeObserver) new ResizeObserver(set).observe(tb);
   else window.addEventListener("resize", set);
 })();
+
+// 0.41.0: which hopper (1-4) is on this dial now, 0 if none; and the slice letter running a dial, "" if none
+function hopOf(mhz) {
+  const hs = (typeof state !== "undefined" && state && state.hop) || [];
+  const k = hs.findIndex(x => Math.abs(x.mhz - mhz) < 0.0005);
+  return k >= 0 ? k + 1 : 0;
+}
+function sliceAt(mhz, ant) {
+  const sl = (typeof state !== "undefined" && state && state.slices) || [];
+  const x = sl.find(y => !y.src && Math.abs(y.dial_mhz - mhz) < 0.0005 && (!ant || !y.ant || y.ant === ant));
+  return x ? x.letter : "";
+}
+const hopBadge = mhz => { const n = hopOf(mhz); return n ? ` <span class="hopn" title="Hopper ${n}: moves between bands (Schedule page)">H${n}</span>` : ""; };

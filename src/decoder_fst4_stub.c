@@ -17,3 +17,13 @@ int wsjtx_ft4_decode(const float *audio, size_t n, int64_t slot, struct wsjtx_ft
     (void) audio, (void) n, (void) slot, (void) out, (void) max;
     return 0;
 }
+int wsjtx_ft8_decode_ex(const float *audio, size_t n, int ctx, int64_t slot, struct wsjtx_ftx_result *out, int max,
+                        int max_depth, bool ap) {
+    (void) max_depth, (void) ap;
+    return wsjtx_ft8_decode(audio, n, ctx, slot, out, max);
+}
+int wsjtx_ft4_decode_ex(const float *audio, size_t n, int64_t slot, struct wsjtx_ftx_result *out, int max,
+                        int max_depth, bool ap) {
+    (void) max_depth, (void) ap;
+    return wsjtx_ft4_decode(audio, n, slot, out, max);
+}

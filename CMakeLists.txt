@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(octoskim VERSION 0.40.0 LANGUAGES C)
+project(octoskim VERSION 0.41.0 LANGUAGES C)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -42,6 +42,7 @@ add_library(octoskim_core STATIC
     src/scp.c
     src/dl.c
     src/update.c
+    src/hop.c
     src/dxcc.c
     src/dxlog.c
     src/ag.c

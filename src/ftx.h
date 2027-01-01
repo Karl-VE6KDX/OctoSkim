@@ -22,6 +22,7 @@ struct ftx_decode {
     const char *call;  ///< the sender ("CQ K1ABC FN42" -> K1ABC; "W9XYZ K1ABC -07" -> K1ABC), "" if none
     const char *grid;  ///< 4-character grid if the message has one, else ""
     bool cq;           ///< the message is a CQ
+    bool off;          ///< from a window off the band's usual FT8/FT4 frequency (0.41.0: DXpeditions, typed extras)
 };
 
 typedef void (*ftx_decode_cb)(const struct ftx_decode *d, void *user);
@@ -41,6 +42,16 @@ void ftx_queue_drain(void);
 /// The same, leaving out FT8 and/or FT4 (a slice already decodes that mode on this band from its audio).
 struct ftx_band *ftx_band_start_skip(const char *band, double centre_mhz, int rate, ftx_decode_cb cb, void *user,
                                      bool skip8, bool skip4);
+
+/// The same; wide: also look for FT8 signals anywhere else in the stream and decode up to 4 more 3 kHz windows each
+/// cycle (0.41.0). Also starts (returns non-NULL) when only wide windows or typed extra frequencies are covered.
+struct ftx_band *ftx_band_start_ex(const char *band, double centre_mhz, int rate, ftx_decode_cb cb, void *user,
+                                   bool skip8, bool skip4, bool wide);
+/// Extra FT8/FT4 dial frequencies always decoded where an IQ stream covers them: "14.090,7.056,14.084/4" (FT4 with
+/// /4). Bad entries are skipped. Call before the bands start.
+void ftx_extra_config(const char *list);
+/// Whether a typed extra frequency sits inside a stream at centre_mhz and rate.
+bool ftx_extra_covered(double centre_mhz, int rate);
 
 /// 8 if mhz is a band's FT8 dial frequency, 4 if its FT4 one, else 0; band gets "20" etc.
 int ftx_mode_for_dial(double mhz, char *band, size_t bandn);

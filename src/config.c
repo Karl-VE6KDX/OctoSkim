@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "platform.h"
 #include <sys/stat.h>
 
@@ -117,6 +118,23 @@ void config_default_path(char *out, size_t len) {
     const char *home = getenv("HOME");
     if (xdg && xdg[0]) snprintf(out, len, "%s/octoskim/octoskim.conf", xdg);
     else snprintf(out, len, "%s/.config/octoskim/octoskim.conf", home ? home : ".");
+}
+
+/// ftx_extra: "14.090,7.056,14.084/4": MHz 1-60, optionally /4 or /FT4 (or /8, /FT8), up to 8. 1 if anything is off.
+static int extra_bad(const char *v) {
+    char buf[160];
+    snprintf(buf, sizeof(buf), "%s", v);
+    int n = 0;
+    for (char *save = NULL, *t = strtok_r(buf, ", ;", &save); t; t = strtok_r(NULL, ", ;", &save)) {
+        char *end;
+        const double mhz = strtod(t, &end);
+        if (*end == '/') {
+            const char *m = end + 1;
+            if (strcmp(m, "4") && strcmp(m, "8") && strcasecmp(m, "FT4") && strcasecmp(m, "FT8")) return 1;
+        } else if (*end) return 1;
+        if (mhz < 1.0 || mhz > 60.0 || ++n > 8) return 1;
+    }
+    return 0;
 }
 
 static bool parse_bool(const char *v) {
@@ -256,6 +274,11 @@ int config_set(struct config *c, const char *key, const char *v) {
     }
     if (!strcmp(key, "save_wspr")) return snprintf(c->save_wspr, sizeof(c->save_wspr), "%s", v), 0;
     if (!strcmp(key, "ftx")) return c->ftx = parse_bool(v), 0;
+    if (!strcmp(key, "ftx_wide")) return c->ftx_wide = parse_bool(v), 0;
+    if (!strcmp(key, "ftx_extra")) {
+        if (strlen(v) >= sizeof(c->ftx_extra) || extra_bad(v)) return -1;
+        return snprintf(c->ftx_extra, sizeof(c->ftx_extra), "%s", v), 0;
+    }
     if (!strcmp(key, "psk")) return c->psk = parse_bool(v), 0;
     if (!strcmp(key, "telnet_port")) {
         const int pt = atoi(v);
@@ -497,7 +520,44 @@ void config_plan_text(const struct plan *p, char *out, size_t len) {
     if (o < len) o += (size_t) snprintf(out + o, len - o, "|");
     for (int i = 0; i < p->nants && o < len; ++i) o += (size_t) snprintf(out + o, len - o, "%s%s", i ? "," : "", p->ants[i]);
     if (o < len) o += (size_t) snprintf(out + o, len - o, "|%s|%d", p->cw_bands, p->iq_rate);
-    if (p->has_lf && o < len) snprintf(out + o, len - o, "|%s|%s", p->lf630, p->lf2200);
+    if (p->has_lf && o < len) o += (size_t) snprintf(out + o, len - o, "|%s|%s", p->lf630, p->lf2200);
+    else if (p->nhop && o < len) o += (size_t) snprintf(out + o, len - o, "|-|-"); // no 630/2200 m modes of its own
+    // hopping slices (0.41.0): "ANT1:6:1:14.095600,10.138700;..." = antenna : move on after (min) : stay while busy : bands
+    for (int h = 0; h < p->nhop && o < len; ++h) {
+        const struct hopper *x = &p->hop[h];
+        o += (size_t) snprintf(out + o, len - o, "%s%s:%d:%d:", h ? ";" : "|", x->ant, x->move_min, x->stay ? 1 : 0);
+        for (int i = 0; i < x->n && o < len; ++i) o += (size_t) snprintf(out + o, len - o, "%s%.6f", i ? "," : "", x->mhz[i]);
+    }
+}
+
+/// One hopping slice's text (see config_plan_text). Returns 0, or -1 if it isn't one.
+static int parse_hopper(const char *s, struct hopper *x) {
+    memset(x, 0, sizeof(*x));
+    char tmp[400];
+    if (strlen(s) >= sizeof(tmp)) return -1;
+    snprintf(tmp, sizeof(tmp), "%s", s);
+    char *f[4];
+    char *q = tmp;
+    for (int i = 0; i < 4; ++i) {
+        f[i] = q;
+        char *c = i < 3 ? strchr(q, ':') : NULL;
+        if (i < 3 && !c) return -1;
+        if (c) *c = '\0', q = c + 1;
+    }
+    if (strlen(f[0]) > 7) return -1;
+    for (const char *a = f[0]; *a; ++a)
+        if (!isalnum((unsigned char) *a) && *a != '_') return -1;
+    snprintf(x->ant, sizeof(x->ant), "%s", f[0]);
+    x->move_min = atoi(f[1]);
+    if (x->move_min < 0 || x->move_min > 240) return -1;
+    x->stay = atoi(f[2]) != 0;
+    for (char *sv = NULL, *t = strtok_r(f[3], ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+        char *e;
+        const double m = strtod(t, &e);
+        if (*e || m < 0.1 || m > 60 || x->n >= MAX_HOP_BANDS) return -1;
+        x->mhz[x->n++] = m;
+    }
+    return x->n >= 2 ? 0 : -1; // a slice that hops needs two bands at least
 }
 
 /// "Name|freqs|ants|cw_bands|iq_rate" (empty = no plan). Checked with the same rules as the settings themselves.
@@ -506,12 +566,12 @@ static int parse_plan(struct config *c, int k, const char *v) {
         memset(&c->plans[k], 0, sizeof(c->plans[k]));
         return 0;
     }
-    char tmp[512];
+    char tmp[1600];
     if (strlen(v) >= sizeof(tmp)) return -1;
     snprintf(tmp, sizeof(tmp), "%s", v);
-    char *f[7] = {0};
+    char *f[8] = {0};
     int n = 0;
-    for (char *q = tmp; n < 7;) {
+    for (char *q = tmp; n < 8;) {
         f[n++] = q;
         char *bar = strchr(q, '|');
         if (!bar) break;
@@ -525,10 +585,19 @@ static int parse_plan(struct config *c, int k, const char *v) {
     if (n > 2 && f[2][0] && parse_ants(&t, f[2])) return -1;
     t.cw_bands[0] = '\0';
     if (n > 3 && f[3][0] && config_set(&t, "cw_bands", f[3])) return -1;
-    if (t.nfreqs == 0 && !t.cw_bands[0]) return -1; // a plan needs a band: a slice or a CW stream (CW only: 0.28.0)
+    struct hopper hop[MAX_HOP];
+    int nhop = 0;
+    if (n > 7 && f[7][0]) {
+        for (char *sv = NULL, *h = strtok_r(f[7], ";", &sv); h; h = strtok_r(NULL, ";", &sv)) {
+            if (nhop >= MAX_HOP || parse_hopper(h, &hop[nhop])) return -1;
+            ++nhop;
+        }
+    }
+    // a plan needs a band: a slice, a CW stream (CW only: 0.28.0) or a hopping slice (0.41.0)
+    if (t.nfreqs == 0 && !t.cw_bands[0] && !nhop) return -1;
     t.iq_rate = c->iq_rate ? c->iq_rate : 96000;
     if (n > 4 && f[4][0] && config_set(&t, "iq_rate", f[4])) return -1;
-    const bool has_lf = n > 6; // 630 m / 2200 m modes of its own (0.28.1)
+    const bool has_lf = n > 6 && strcmp(f[5], "-"); // 630 m / 2200 m modes of its own (0.28.1); "-" = none (0.41.0)
     if (has_lf && (config_set(&t, "lf630", f[5]) || config_set(&t, "lf2200", f[6]))) return -1;
     struct plan *p = &c->plans[k];
     memset(p, 0, sizeof(*p));
@@ -544,6 +613,8 @@ static int parse_plan(struct config *c, int k, const char *v) {
         snprintf(p->lf630, sizeof(p->lf630), "%s", t.lf630);
         snprintf(p->lf2200, sizeof(p->lf2200), "%s", t.lf2200);
     }
+    p->nhop = nhop;
+    memcpy(p->hop, hop, sizeof(hop));
     return 0;
 }
 
@@ -599,7 +670,7 @@ static int check_sched(const char *v) {
 int config_load(struct config *c, const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return -1;
-    char line[1024];
+    char line[4096];
     bool had_wspr60 = false, had_modules = false, had_modules38 = false;
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
@@ -731,7 +802,7 @@ int config_save(const struct config *c, const char *path) {
     fprintf(f, "update_check=%d\nupdate_auto=%d\n", c->update_check, c->update_auto);
     if (c->web_hosts[0]) fprintf(f, "web_hosts=%s\n", c->web_hosts);
     fprintf(f, "wspr_deep=%d\nwspr60=%s\nlf630=%s\nlf2200=%s\n", c->wspr_deep, c->wspr60, c->lf630, c->lf2200);
-    fprintf(f, "ftx=%d\nftx_depth=%d\n", c->ftx, c->ftx_depth);
+    fprintf(f, "ftx=%d\nftx_depth=%d\nftx_wide=%d\nftx_extra=%s\n", c->ftx, c->ftx_depth, c->ftx_wide, c->ftx_extra);
     fprintf(f, "psk=%d\ntelnet_port=%d\nwsjtx_udp=%s\n", c->psk, c->telnet_port, c->wsjtx_udp);
     fprintf(f, "pan_zoom_khz=%d\n", c->pan_zoom_khz);
     fprintf(f, "cw_bands=%s\niq_rate=%d\niq_auto=%d\n", c->cw_bands, c->iq_rate, c->iq_auto);
@@ -745,7 +816,7 @@ int config_save(const struct config *c, const char *path) {
     for (int i = 0; i < c->nfreqs; ++i) fprintf(f, "%s%.6f", i ? "," : "", c->freqs[i]);
     fprintf(f, "\n");
     for (int i = 0; i < c->nplans; ++i) {
-        char pt[512] = "";
+        char pt[1600] = "";
         if (c->plans[i].name[0]) config_plan_text(&c->plans[i], pt, sizeof(pt));
         fprintf(f, "plan%d=%s\n", i + 1, pt);
     }
@@ -829,6 +900,8 @@ int config_to_json(const struct config *c, char *out, size_t len) {
     jbuf_kv_str(&j, "lf2200", c->lf2200);
     jbuf_kv_num(&j, "wspr60_mhz", config_wspr60(c), 4);
     jbuf_kv_bool(&j, "ftx", c->ftx);
+    jbuf_kv_bool(&j, "ftx_wide", c->ftx_wide);
+    jbuf_kv_str(&j, "ftx_extra", c->ftx_extra);
     jbuf_kv_bool(&j, "psk", c->psk);
     jbuf_kv_int(&j, "telnet_port", c->telnet_port);
     jbuf_kv_str(&j, "wsjtx_udp", c->wsjtx_udp);
@@ -855,7 +928,7 @@ int config_to_json(const struct config *c, char *out, size_t len) {
     jbuf_key(&j, "plans");
     jbuf_raw(&j, "[");
     for (int i = 0; i < c->nplans; ++i) {
-        char pt[512] = "";
+        char pt[1600] = "";
         if (c->plans[i].name[0]) config_plan_text(&c->plans[i], pt, sizeof(pt));
         jbuf_item_begin(&j);
         jbuf_kv_str(&j, "text", pt);

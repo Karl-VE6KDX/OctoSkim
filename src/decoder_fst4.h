@@ -43,5 +43,11 @@ int wsjtx_ftx_ctx_new(void);
 /// Returns the number of results.
 int wsjtx_ft8_decode(const float *audio, size_t n, int ctx, int64_t slot, struct wsjtx_ftx_result *out, int max);
 int wsjtx_ft4_decode(const float *audio, size_t n, int64_t slot, struct wsjtx_ftx_result *out, int max);
+/// The same with the depth capped at max_depth, and AP (a7) decoding left out when ap is false (0.41.0: the windows
+/// off the usual frequencies, which move from cycle to cycle).
+int wsjtx_ft8_decode_ex(const float *audio, size_t n, int ctx, int64_t slot, struct wsjtx_ftx_result *out, int max,
+                        int max_depth, bool ap);
+int wsjtx_ft4_decode_ex(const float *audio, size_t n, int64_t slot, struct wsjtx_ftx_result *out, int max,
+                        int max_depth, bool ap);
 
 #endif

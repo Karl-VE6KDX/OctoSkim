@@ -226,6 +226,29 @@ const diff = (a, b) => Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[
     ok(await p.$$eval("#kiwi_fcal option", o => o.length) === 3, "the Flex frequency choice has Off, Show and Keep corrected");
   }
 
+  // 0.41.0: typed extra FT8/FT4 frequencies, hopping slices on the Schedule page
+  {
+    const post = async kv => p.request.post(BASE + "/api/config", { data: new URLSearchParams(kv).toString(), headers: { "content-type": "application/x-www-form-urlencoded", "x-octoskim": "1" }, failOnStatusCode: false });
+    const before = (await cfgNow()).ftx_extra || "";
+    const bad = await post({ ftx_extra: "14.090,abc" });
+    ok(bad.status() >= 400 && ((await cfgNow()).ftx_extra || "") === before, `a bad extra FT8 frequency is refused (HTTP ${bad.status()})`);
+    await post({ ftx_extra: "14.090, 7.056/4" });
+    ok((await cfgNow()).ftx_extra === "14.090, 7.056/4", "extra FT8/FT4 frequencies saved");
+    await post({ ftx_extra: before });
+    ok(((await cfgNow()).ftx_extra || "") === before, "extra FT8/FT4 frequencies back as before");
+    await nav("sched");
+    if (await p.$("#hopAdd")) {
+      const plansOf = c => JSON.stringify((c.plans || []).map(x => x.text)), plansBefore = plansOf(await api("/api/config")); // plans aren't in cfgNow (volatile)
+      await p.click("#hopAdd"); await p.waitForTimeout(2500);
+      const c = await api("/api/config");
+      ok((c.plans || []).some(x => /\|[A-Za-z0-9_]+:0:0:[\d.,]+$/.test(x.text || "")), `Add a hopping slice saves a hop list in the set (${(c.plans || []).map(x => x.text).join(" ; ")})`);
+      ok(await p.$$eval(".hoprow", r => r.length) > 0, "the hopping slice shows in the slot editor");
+      await p.click(".hdel >> nth=-1"); await p.waitForTimeout(2500);
+      ok(plansOf(await api("/api/config")) === plansBefore, "Remove takes it out again: band sets as before");
+    }
+    errCheck("0.41.0");
+  }
+
   // put the settings back as found
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(base)) if (typeof v !== "object") body.set(k, typeof v === "boolean" ? (v ? 1 : 0) : v);

@@ -78,6 +78,7 @@ static struct ftx_rec {
     char text[40], call[16], grid[8];
     bool cq;
     bool kiwi; // heard on the Web-888 (0.39.0): its own cards next to the Flex's on the same band
+    bool off;  // off the band's usual FT8/FT4 frequency (0.41.0)
 } ftx_log[FTX_KEEP];
 static int ftx_head, ftx_n;
 // FST4 (630/2200 m) comes once a minute or slower: its own list, so FT8 traffic can't push it out (0.28.0; with 4 FT8
@@ -232,6 +233,7 @@ void on_ftx_decode(const struct ftx_decode *d, void *user) {
     snprintf(r->grid, sizeof(r->grid), "%s", d->grid);
     r->cq = d->cq;
     r->kiwi = user == KIWI_USER;
+    r->off = d->off;
     ftx_hist_add(d->band, d->mode, r->kiwi, d->slot, call_plausible(d->call) ? d->call : "");
     // A panadapter spot per station, at most every 10 minutes per band and mode (FT8 alone gives 40 a slot).
     if (d->call[0] && call_plausible(d->call)) {
@@ -358,6 +360,7 @@ void ftx_json(struct jbuf *j, int max) {
         jbuf_kv_str(j, "grid", r->grid);
         jbuf_kv_bool(j, "cq", r->cq);
         if (r->kiwi) jbuf_kv_str(j, "rx", "Web-888");
+        if (r->off) jbuf_kv_bool(j, "off", true);
         jbuf_item_end(j);
     }
     jbuf_raw(j, "]");
