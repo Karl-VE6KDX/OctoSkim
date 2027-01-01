@@ -591,3 +591,7 @@ table.agt tr.agon td:nth-child(2) { color: var(--ok); font-weight: 600; }
 .antbands .pchip { padding: 1px 7px; font-size: 12px; }
 
 .hbands .hb.taken { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255,255,255,.06) 4px 8px); opacity: .55; }
+.mxc small { display: block; font-size: 9px; font-weight: 400; opacity: .75; line-height: 1; }
+.mxc.mxhop { border-style: dashed; border-color: var(--accent, #5aa9ff); color: var(--accent, #5aa9ff); font-size: 11px; }
+.mxc.mxhopnow { background: rgba(90,169,255,.22); font-weight: 700; }
+.hopn { display: inline-block; padding: 0 5px; border: 1px dashed var(--accent, #5aa9ff); border-radius: 4px; color: var(--accent, #5aa9ff); font-size: 11px; }

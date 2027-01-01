@@ -313,9 +313,16 @@ function mxHtml(cur, o) {
   const head = MX_BANDS.map(b => { const [t, c, x, badge] = o.head(b); return `<div class="mxh"><b>${b} m${badge || ""}</b>${x || ""}<span class="mxtag" style="color:${c}">${t}</span></div>`; }).join("");
   const rows = ants.map(a => `<div class="mxa"><b>${esc(a)}</b><span>${antNote(a)}</span></div>` + MX_BANDS.map(b => {
     const in_ = ((cur.bands[b] || {}).ants || []).includes(a);
-    const lab = in_ ? (o.ck.scu[a] && ((cfg && cfg.scus) || 2) > 1 ? "SCU " + o.ck.scu[a] : "On") : "·";
+    // what the receiver is (0.41.0): a slice, or one IQ stream for the band's modes
+    const kind = in_ && o.ck.r ? (o.ck.r.iq.some(y => y.band === b && (!y.ant || y.ant === a)) ? "IQ" : "slice") : "";
+    // hopping slices (0.41.0): the bands each may visit on its antenna, filled where it is now
+    const hs = !in_ ? (o.hop || []).filter(h => h.ant === a && h.bands.includes(b)) : [];
+    const hnow = hs.filter(h => h.now === b);
+    let lab = in_ ? (o.ck.scu[a] && ((cfg && cfg.scus) || 2) > 1 ? "SCU " + o.ck.scu[a] : "On") + (kind ? `<small>${kind}</small>` : "") : "·";
+    if (hs.length) lab = hs.map(h => "H" + h.n).join(" ") + (hnow.length ? "<small>now</small>" : "");
+    const htitle = hs.length ? ". " + hs.map(h => `Hopper ${h.n} (${h.mode}) visits ${b} m${h.now === b ? " and is on it now" : ""}`).join("; ") : "";
     const deaf = !antHears(a, b) ? " mxno" : "", amp = (antInfo()[a] || {}).amp ? " (through the amplifier)" : "";
-    return `<button type="button" class="mxc${in_ ? on : ""}${deaf}" data-b="${b}" data-a="${esc(a)}" aria-pressed="${in_}" aria-label="${b} m on ${esc(a)}" title="${b} m on ${esc(a)}${esc(antName(a) ? " " + antName(a) : "")}${amp}${deaf ? ": not marked as hearing " + b + " m (Settings > Antennas)" : ""}"${dis}>${lab}</button>`;
+    return `<button type="button" class="mxc${in_ ? on : ""}${deaf}${hs.length ? " mxhop" : ""}${hnow.length ? " mxhopnow" : ""}" data-b="${b}" data-a="${esc(a)}" aria-pressed="${in_}" aria-label="${b} m on ${esc(a)}" title="${b} m on ${esc(a)}${esc(antName(a) ? " " + antName(a) : "")}${kind ? " (" + (kind === "IQ" ? "from the band's IQ stream" : "its own slice") + ")" : ""}${amp}${deaf ? ": not marked as hearing " + b + " m (Settings > Antennas)" : ""}${esc(htitle)}"${dis}>${lab}</button>`;
   }).join("")).join("");
   const modeRow = `<div class="mxa"><b>Modes</b><span>${o.modeSub || ""}</span></div>` + MX_BANDS.map(b => {
     const x = cur.bands[b];
@@ -428,7 +435,9 @@ function renderSlotEd() {
     const iq = q ? `<span class="mxiq" title="${b} m comes from one IQ stream${q.ant ? " on " + esc(q.ant) : ""}: ${esc([...q.modes, q.cw ? "CW" : ""].filter(Boolean).join(", "))}">IQ</span>` : "";
     return [t, c, `<span class="bar2" title="${in1 && in2 ? "In both sets" : in1 ? "Set 1 only" : in2 ? "Set 2 only" : "Not used"}"><i class="${in1 ? "h1" : ""}"></i><i class="${in2 ? "h2" : ""}"></i></span>`, iq];
   };
-  const grid = mxHtml(cur, { ck, set: selSet, dis, head, modeSub: "this set" });
+  const liveHop = ((state && state.hop) || []).filter(x => x.plan === P[selSet].name && state.run === "running" && cfg && cfg.sched_plan === P[selSet].name);
+  const hopM = (P[selSet].hop || []).map((h, i) => ({ n: i + 1, ant: h.ant || defAnt(), mode: modeOfFreq(h.freqs[0] || 0), bands: h.freqs.map(f => bandOf(f).replace(/m$/, "")), now: liveHop[i] ? liveHop[i].band : "" }));
+  const grid = mxHtml(cur, { ck, set: selSet, dis, head, modeSub: "this set", hop: hopM });
   // turns
   const now = Date.now() / 1000 + skew, allDay = span && span.t1 - span.t0 >= 86400 - 60;
   let turns = span ? slotTurns(span.t0, span.t1, e.swap, 400) : [{ t: 0, set: 0 }];
@@ -442,7 +451,8 @@ function renderSlotEd() {
   const r = ck.r, nb = MX_BANDS.filter(b => bandOn(cur, b)).length;
   const scuTxt = ck.used.length ? ck.used.map(a => ((cfg && cfg.scus) || 2) > 1 && ck.scu[a] ? `${a} on SCU ${ck.scu[a]}` : a).join(" · ") : "No antenna in use";
   const scuNote = !ck.ok && ck.why.includes("antenna") ? `Too many antennas: ${ck.why}.` : `${radioName() === "radio" ? "The radio" : "The " + radioName()} listens on ${(cfg && cfg.scus) || 2} antenna${((cfg && cfg.scus) || 2) === 1 ? "" : "s"} at once, one per SCU.${fixedAnts().length ? ` ${fixedAnts().join(", ")} is taken by ${(state && state.yours && state.yours.length) ? "your SmartSDR slices" : "APRS"}.` : ""}`;
-  const rxTxt = `${r.pans} of ${MAX_PANS} in use`;
+  const nHop = (P[selSet].hop || []).length;
+  const rxTxt = nHop ? `${r.pans - nHop} fixed + ${nHop} hopper${nHop === 1 ? "" : "s"} = ${r.pans} of ${MAX_PANS} in use` : `${r.pans} of ${MAX_PANS} in use`;
   const rxNote = ck.ok || ck.why.includes("antenna") ? `${nb} band${nb === 1 ? "" : "s"}: ${r.slices.length} slice${r.slices.length === 1 ? "" : "s"}${r.iq.length ? ` + ${r.iq.length} IQ stream${r.iq.length === 1 ? "" : "s"} (${r.iq.map(q => `${q.band} m${q.ant !== defAnt() || r.ants.length > 1 ? " " + q.ant : ""}`).join(", ")})` : ""}.${keptText() ? " Slices you keep are not counted." : ""}` : `Too many: ${ck.why}.`;
   let swTxt = "No swap", swNote = "Bands stay put for the whole slot.", swWarn = "";
   if (e.swap && p2) {
@@ -536,19 +546,19 @@ function hopHtml(p, dis) {
       return `<button type="button" class="mmode hb${on ? " on" : ""}${tk ? " taken" : ""}" data-h="${i}" data-f="${f}" title="${tk ? `This set already skims ${b} m on another receiver, so this slice skips it` : `${mode} on ${b} m`}"${tk && !on ? " disabled" : dis}>${b}</button>`; }).join("");
     const free = h.freqs.filter(f => !fixed.has(bandOf(f).replace(/m$/, ""))).length;
     return `<div class="hoprow">
-      <b>Slice ${i + 1}</b>
-      <select class="hmode" data-h="${i}" title="One mode per hopping slice"${dis}>${MODES.map(m => `<option${m === mode ? " selected" : ""}>${m}</option>`).join("")}</select>
+      <b class="hopn" title="Hopping slice ${i + 1}: marked H${i + 1} in the matrix above">H${i + 1}</b> <b>Hopper ${i + 1}</b>
+      <select class="hmode" data-h="${i}" title="One mode per hopper"${dis}>${MODES.map(m => `<option${m === mode ? " selected" : ""}>${m}</option>`).join("")}</select>
       <span class="hbands">${chips}</span>
       <select class="hant" data-h="${i}" title="Antenna"${dis}>${ants.map(a => `<option${a === (h.ant || defAnt()) ? " selected" : ""}>${esc(a)}</option>`).join("")}</select>
       <label class="sub" title="Leave a band after this long even when it's busy">Move on <select class="hmove" data-h="${i}"${dis}>${HOP_MOVES.map(m => `<option value="${m}"${m === (h.move || 0) ? " selected" : ""}>${m ? "after " + m + " min" : "only when quiet"}</option>`).join("")}</select></label>
       <label class="chk${h.move ? "" : " hidden"}" title="While the band has 3 or more decodes a minute, stay and ignore the move-on time"><input type="checkbox" class="hstay" data-h="${i}"${h.stay ? " checked" : ""}${dis}> Stay while busy</label>
-      <button type="button" class="small hdel" data-h="${i}" title="Remove this hopping slice"${dis}>Remove</button>
+      <button type="button" class="small hdel" data-h="${i}" title="Remove this hopper"${dis}>Remove</button>
       ${h.freqs.length < 2 ? `<span class="sub" style="color:var(--warn)">Pick two bands or more.</span>` : free < 2 ? `<span class="sub" style="color:var(--warn)">${free ? "Only one of its bands is" : "None of its bands are"} free: the set already skims the rest. Pick bands that aren't in the matrix above.</span>` : hopLive(p.name, i)}
     </div>`;
   }).join("");
   return `<div class="hopbox">
-    <div class="hophead"><b>Hopping slices</b> <span class="sub">Each goes round its bands, lowest first: it moves on when a band is quiet (under 3 decodes in a minute; for WSPR, in its last slot) and stays while it's busy. Bands another receiver of this set has are skipped.</span>
-      <span class="spacer" style="flex:1"></span><button type="button" class="small" id="hopAdd"${(p.hop || []).length >= 4 ? " disabled title=\"4 hopping slices per set at most\"" : ""}${dis}>Add a hopping slice</button></div>
+    <div class="hophead"><b>Hoppers</b> <span class="sub">Each is one slice that goes round its bands, lowest first (marked H1, H2 on its antenna's row above, filled where it is now): it moves on when a band is quiet (under 3 decodes in a minute; for WSPR, in its last slot) and stays while it's busy. Bands the set already has are greyed out.</span>
+      <span class="spacer" style="flex:1"></span><button type="button" class="small" id="hopAdd"${(p.hop || []).length >= 4 ? " disabled title=\"4 hoppers per set at most\"" : ""}${dis}>Add a hopper</button></div>
     ${rows}</div>`;
 }
 /// Changes the selected set's hopping slices; refuses what the radio can't run.
