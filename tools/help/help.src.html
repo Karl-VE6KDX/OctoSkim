@@ -162,7 +162,7 @@ sh install.sh</pre>
   <li>Press <b>Save and apply</b>, then <b>Start</b> (top right) if it isn't running already.</li>
   <li>WSPR slots start at every even minute and a transmission lasts almost 2 minutes, so each slot's decodes appear a few seconds before the next even minute. The countdown in the header shows when. FT8 decodes come every 15 seconds.</li>
 </ol>
-{{IMG:set_slices|Settings, Bands and slices: 2200 m and 630 m WSPR on RX B, 40 m as an IQ stream (WSPR + FT8), 30 m and 20 m WSPR on ANT1.}}
+{{IMG:set_slices|Settings, Bands and slices with the schedule on: the band set running now, with 40 m as an IQ stream (WSPR + FT8 + CW) and hopper H1 on 17 m right now (slice F).}}
 
 <h2 id="header">4. The header bar</h2>
 {{IMG:header|The header is the same on every page.}}
@@ -282,7 +282,7 @@ sh install.sh</pre>
 <p>The line of dots under the filters shows the country file, your log and how many DX clusters are connected; hover for details or click for the <b>Spots and log</b> card on the Status page. When alerts are on, a <b>Recent alerts</b> box above the list shows the alerts of the last 30 minutes, newest first. It grows to 10 rows and then scrolls, and disappears when there are none.</p>
 <h2 id="sched">7e. Schedule page (antennas by time)</h2>
 <p>Propagation changes through the day, so the best bands and antennas at noon are not the best at midnight. The Schedule page splits the day into <b>time slots</b>. Each slot starts at a UTC time or at sunrise or sunset at your grid, and says which bands to skim and on which antenna. A slot can also <b>take turns between two band sets</b> every few minutes for as long as it lasts, so more bands get skimmed than the radio has receivers. The schedule needs OctoSkim to open its own slices (Settings &gt; Radio: <i>OctoSkim runs the radio</i> or <i>Share the radio with me</i>).</p>
-{{IMG:schedule|The Schedule page: the switch, today's timeline, the time slots and the antenna matrix of the slot picked.}}
+{{IMG:schedule|The Schedule page: the switch, today's timeline, the time slots and the antenna matrix of the slot picked, with an FT8 hopper (H1) going round 17, 15, 12 and 10 m; it is on 17 m now.}}
 <div class="tscroll"><table>
   <tr><th>Part</th><th>What it does</th></tr>
   <tr><td>Schedule on / off</td><td>The big switch. <b>On</b>: OctoSkim follows the time slots by itself, and the line beside it says which slot and set run now and what comes next, in your own time. <b>Off</b>: OctoSkim keeps the bands it has.</td></tr>

@@ -565,7 +565,7 @@ function hopHtml(p, dis) {
     </div>`;
   }).join("");
   return `<div class="hopbox">
-    <div class="hophead"><b>Hoppers</b> <span class="sub">Each is one slice that goes round its bands, lowest first (marked H1, H2 on its antenna's row above, filled where it is now): it moves on when a band is quiet (under 3 decodes in a minute; for WSPR, in its last slot) and stays while it's busy. Bands the set already has are greyed out.</span>
+    <div class="hophead"><b>Hoppers</b> <span class="sub">Each is one slice that goes round its bands, starting on the first free one (marked H1, H2 on its antenna's row above, filled where it is now): it moves on when a band is quiet (under 3 decodes in a minute; for WSPR, in its last slot) and stays while it's busy. Bands the set already has are greyed out.</span>
       <span class="spacer" style="flex:1"></span><button type="button" class="small" id="hopAdd"${(p.hop || []).length >= 4 ? " disabled title=\"4 hoppers per set at most\"" : ""}${dis}>Add a hopper</button></div>
     ${rows}</div>`;
 }
